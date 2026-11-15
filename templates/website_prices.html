@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Website Prices · FreshThreads</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f3;color:#20352b;font:16px system-ui,sans-serif}
+main{width:min(70rem,100% - 2rem);margin:2rem auto}a{color:#235a42}h1{margin:.7rem 0 .3rem}
+p{line-height:1.5}.filter,.rate{display:flex;flex-wrap:wrap;align-items:end;gap:.7rem}
+.filter{padding:1rem;background:white;border:1px solid #dce5db;border-radius:12px;margin:1rem 0}
+label{display:grid;gap:.3rem}input,select,button{font:inherit;padding:.55rem;border-radius:6px;border:1px solid #65776d;min-width:0}
+button{background:#235a42;color:white;border-color:#235a42;cursor:pointer}
+.entry{background:white;border:1px solid #dce5db;border-radius:10px;padding:.8rem 1rem;margin:.5rem 0;display:grid;grid-template-columns:1fr auto;align-items:center;gap:.7rem}
+.entry h3{margin:0;font-size:1rem}.entry small{display:block;color:#41594b;margin-top:.25rem}.rate input{width:9rem}
+.notice{background:#eaf3e9;padding:.8rem;border-radius:8px}.error{background:#ffe8e4}
+@media(max-width:600px){.entry{grid-template-columns:1fr}.filter label{width:100%}}
+</style></head>
+<body><main>
+<a href="{{ url_for('home') }}">← Store tools</a>
+<h1>Website Prices</h1>
+<p>Edit public website rates here. These changes do not affect bills. The website will use this list once it is connected.</p>
+{% for message in get_flashed_messages(category_filter=['success']) %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+{% if needs_setup %}<p class="notice">The website price catalogue has not been set up yet. Contact your administrator.</p>
+{% else %}
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+<form method="get" class="filter">
+<label>Item or service<input type="search" name="q" value="{{ query }}" maxlength="100"></label>
+<label>Category<select name="category"><option value="">All categories</option>{% for name in categories %}<option{% if name == category %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+<button type="submit">Filter</button><a href="{{ url_for('website_prices') }}">Clear</a>
+</form>
+{% for row in rows %}
+<article class="entry">
+<div><h3>{{ row.item_name }}</h3><small>{{ row.category }} · {{ row.rate_label }}</small></div>
+<form method="post" class="rate">
+<input type="hidden" name="item" value="{{ row.item_order }}">
+<input type="hidden" name="rate" value="{{ row.rate_order }}">
+<input type="hidden" name="previous_rate" value="{{ row.display_rate }}">
+<label>Website rate<input name="display_rate" aria-label="Website rate for {{ row.item_name }}, {{ row.category }}, {{ row.rate_label }}" maxlength="80" required value="{{ row.display_rate }}"></label>
+<button type="submit">Save</button>
+</form></article>
+{% else %}<p>No matching rates.</p>{% endfor %}
+{% endif %}
+</main></body></html>

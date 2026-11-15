@@ -307,6 +307,58 @@ def home():
     return render_template("home.html")
 
 
+@app.route("/website-prices", methods=["GET", "POST"])
+@login_required
+def website_prices():
+    from contextlib import closing
+
+    with closing(get_db_connection()) as conn, conn:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='website_price_rates'"
+        ).fetchone():
+            return render_template("website_prices.html", needs_setup=True), 503
+
+        error = None
+        status = 200
+        if request.method == "POST":
+            item = request.form.get("item", type=int)
+            rate = request.form.get("rate", type=int)
+            value = request.form.get("display_rate", "").strip()
+            previous = request.form.get("previous_rate", "")
+            if len(value) > 80 or not re.fullmatch(
+                r"(?:—|₹?\s*[0-9]+(?:\.[0-9]{1,2})?(?:\s*[/–-]\s*₹?\s*[0-9]+(?:\.[0-9]{1,2})?)*)", value
+            ):
+                error, status = "Enter a price such as ₹100, ₹100/150, or —.", 400
+            else:
+                updated = conn.execute(
+                    """UPDATE website_price_rates SET display_rate=?
+                       WHERE item_order=? AND rate_order=? AND display_rate=?""",
+                    (value, item, rate, previous),
+                )
+                if updated.rowcount == 1:
+                    flash("Website price saved. Billing rates are unchanged.", "success")
+                    return redirect(url_for("website_prices", q=request.args.get("q", ""), category=request.args.get("category", "")))
+                error, status = "This rate changed or could not be found. Review the current rate before saving again.", 409
+
+        query = request.args.get("q", "").strip()[:100]
+        category = request.args.get("category", "")
+        categories = [row[0] for row in conn.execute(
+            "SELECT DISTINCT category FROM website_price_rates ORDER BY category"
+        )]
+        rows = conn.execute(
+            """SELECT item_order, rate_order, category, item_name, rate_label, display_rate
+               FROM website_price_rates
+               WHERE (? = '' OR category = ?)
+                 AND instr(lower(item_name || ' ' || rate_label), lower(?)) > 0
+               ORDER BY item_order, rate_order""",
+            (category, category, query),
+        ).fetchall()
+    return render_template(
+        "website_prices.html", rows=rows, categories=categories, category=category,
+        query=query, error=error,
+    ), status
+
+
 @app.route("/services", methods=["GET", "POST"])
 @login_required
 def services():

@@ -71,7 +71,7 @@ a{color:inherit}.home{max-width:1200px;margin:auto;padding:26px 36px max(24px,en
 </section>
 <nav aria-label="Store tools"><div class="section-head"><h2>Your everyday essentials</h2><span>Pick a place to begin ↗</span></div>
 <div class="tools">
-{% for href,name,sub,icon,style in [('/billing','Billing','A fresh order starts here','bill','primary'),('/insights','Insights','See how things are growing','chart','insights'),('/customers','Customers','Familiar faces, fresh threads','people','customers'),('/services','Services','A little care for every fabric','shirt','services'),('/reports','Reports','Everything neatly in order','reports','reports'),('/expenses','Expenses','Keep the numbers tidy','wallet','expenses'),('/expense-types','Expense Types','A place for every expense','tag','expense-types')] %}
+{% for href,name,sub,icon,style in [('/billing','Billing','A fresh order starts here','bill','primary'),('/insights','Insights','See how things are growing','chart','insights'),('/customers','Customers','Familiar faces, fresh threads','people','customers'),('/services','Services','A little care for every fabric','shirt','services'),('/website-prices','Website Prices','Edit customer website rates','tag','services'),('/reports','Reports','Everything neatly in order','reports','reports'),('/expenses','Expenses','Keep the numbers tidy','wallet','expenses'),('/expense-types','Expense Types','A place for every expense','tag','expense-types')] %}
 <a href="{{ href }}" class="tool {{ style }}"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="#{{ icon }}"/></svg></span><span><span class="tool-name">{{ name }}</span><span class="tool-sub">{{ sub }}</span></span><span class="arrow" aria-hidden="true">↗</span></a>
 {% endfor %}
 </div></nav>
