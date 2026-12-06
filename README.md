@@ -120,3 +120,7 @@ Home now has self-contained laundry artwork, a warm cream/green palette, subtle 
 ## Reports visual design
 
 Reports now has a lavender/coral/golden paperwork illustration, bold introductory heading and pastel report panels, distinct from the laundry-themed Home page. On desktop, Sales spans the tools grid above two paired rows; phone panels stack vertically. Existing forms, control IDs, report scopes, status actions and position-preserving refresh remain intact. Panel headings are native buttons for keyboard activation. Decorative movement respects reduced-motion preferences. No customer information or fabricated statistics is introduced by the illustration. Local browser checks covered the default desktop layout, 390px phone fit and loading Outstanding from the new panel.
+
+## Garment tags
+
+See [GARMENT_TAGS.md](GARMENT_TAGS.md) for the synthetic demo, 37 × 50 mm taffeta label preview, TSPL output, mock/store agent, recovery semantics and hardware checklist. Tagging defaults off and requires explicit table initialization/configuration for a real database. Do not run demo/test schemas against a business database.

@@ -16,3 +16,10 @@ static/reports/
 static/invoices/
 venv/
 database/*.db
+
+# Local garment tag agents, synthetic demo and source backup
+tag-demo/
+mock-tags/
+tag-agent-state.sqlite*
+*.sqlite.lock
+.tag-source-backup/

@@ -76,6 +76,13 @@
 </head>
 
 <body>
+{% if config.get('TAGS_ENABLED') %}
+<div class="screen-only" style="padding:12px">
+<a class="btn btn-outline-primary" href="{{url_for('tag_preview',bill_id=bill.id)}}">Preview Tags</a>
+<form method="post" action="{{url_for('tag_preview',bill_id=bill.id)}}" style="display:inline">
+<input type="hidden" name="action" value="print"><input type="hidden" name="request_key" value="{{tag_request_key}}"><button class="btn btn-primary">Print Tags</button></form>
+{% for message in get_flashed_messages() %}<p role="alert">{{message}}</p>{% endfor %}
+</div>{% endif %}
     <div class="invoice-box">
         <div class="centered">
             <h2 class="shop-name">Fresh Threads Laundry & Dry</h2>

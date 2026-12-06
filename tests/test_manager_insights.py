@@ -2,6 +2,7 @@
 from datetime import date
 from decimal import Decimal
 import unittest
+from unittest.mock import patch
 import test_regressions as fixtures
 from growth_insights import growth_insights
 
@@ -127,7 +128,10 @@ class GrowthInsightsTests(unittest.TestCase):
         self.assertEqual(d['current']['channels'][1]['average'],500)
         self.assertEqual(d['current']['cohorts'][0]['customers'],1)
         self.assertEqual(sum(d['current']['services'].values()),500)
-        html=self.f.client.get('/insights').get_data(as_text=True)
+        # Keep route rendering on the same date as the synthetic data checks.
+        with patch.object(fixtures.application, 'growth_insights',
+                          side_effect=lambda conn, today: growth_insights(conn,date(2026,10,29))):
+            html=self.f.client.get('/insights').get_data(as_text=True)
         self.assertIn('Sales data incomplete',html)
         self.assertEqual(self.f.sql('SELECT total FROM bill_items WHERE bill_id=?',(bad,))[0][0],-50)
 

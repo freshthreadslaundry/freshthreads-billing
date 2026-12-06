@@ -5,6 +5,7 @@ from io import BytesIO
 from urllib.parse import urlencode
 from werkzeug.security import check_password_hash
 from billing_math import number, money, totals
+import tag_printing
 import time
 import re
 import sqlite3
@@ -56,6 +57,8 @@ if public_origins:
 
 @app.before_request
 def protect_staff_routes():
+    if (request.endpoint or '').startswith('tag_agent_'):
+        return tag_printing.authenticate_agent(app)
     # Token-scoped customer invoices remain public. All other business data is staff-only.
     public = {'login', 'customer_view', 'api_bill_info', 'static'}
     if request.endpoint and request.endpoint not in public and 'user' not in session:
@@ -838,6 +841,19 @@ def billing():
             )
             if is_paid:
                 apply_subscription_credit_for_bill(bill_id, conn, cur)
+            if app.config.get('TAGS_ENABLED'):
+                # A label failure rolls back only tag work, never invoice/payments.
+                cur.execute('SAVEPOINT garment_tags')
+                try:
+                    warning = tag_printing.prepare(conn, bill_id, tag_printing.profile_for(app))
+                    if warning:
+                        flash(warning)
+                    cur.execute('RELEASE garment_tags')
+                except Exception:
+                    cur.execute('ROLLBACK TO garment_tags')
+                    cur.execute('RELEASE garment_tags')
+                    app.logger.exception('Tags need recovery for invoice %s', bill_id)
+                    flash('Invoice saved. Tags need recovery from Preview Tags.')
             conn.commit()
 
             return redirect(url_for("bill_view", bill_id=bill_id))
@@ -885,7 +901,7 @@ def invoice_context(bill_id=None, token=None, make_qr=True):
 @app.route('/bill/<int:bill_id>')
 @login_required
 def bill_view(bill_id):
-    return render_template('invoice.html', **invoice_context(bill_id=bill_id))
+    return render_template('invoice.html', tag_request_key=secrets.token_hex(16), **invoice_context(bill_id=bill_id))
 
 
 @app.route('/invoice/pdf/<int:bill_id>')
@@ -1551,6 +1567,10 @@ def api_mark_review_requested_single():
 def logout():
     session.pop('user', None)
     return redirect(url_for('login'))
+app.config.setdefault('TAGS_ENABLED', os.environ.get('FT_TAGS_ENABLED') == '1')
+app.config.setdefault('TAG_AGENT_TOKEN_HASH', os.environ.get('FT_TAG_AGENT_TOKEN_HASH', ''))
+tag_printing.register(app, lambda: DB_PATH)
+
 if __name__ == "__main__":
     app.run(host='0.0.0.0', port=5001, debug=False)
 

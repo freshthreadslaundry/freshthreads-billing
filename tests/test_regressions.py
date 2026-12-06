@@ -219,7 +219,7 @@ class BillingRegressionTests(unittest.TestCase):
         client=application.app.test_client()
         for rule in application.app.url_map.iter_rules():
             if rule.rule.startswith('/api/') and rule.endpoint != 'api_bill_info':
-                url=rule.rule.replace('<int:type_id>','1').replace('<int:expense_id>','1').replace('<int:bill_id>','1')
+                url=rule.rule.replace('<int:type_id>','1').replace('<int:expense_id>','1').replace('<int:bill_id>','1').replace('<int:job_id>','1')
                 method=next(m for m in ('GET','POST','PUT','DELETE') if m in rule.methods)
                 response=client.open(url,method=method,json={} if method!='GET' else None)
                 self.assertEqual(response.status_code,401,(url,response.status_code))
