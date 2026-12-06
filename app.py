@@ -2,7 +2,7 @@ from flask import g, abort, Flask, render_template, request, redirect, url_for, 
 from functools import wraps
 from pathlib import Path
 from io import BytesIO
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from werkzeug.security import check_password_hash
 from billing_math import number, money, totals
 import tag_printing
@@ -60,7 +60,7 @@ def protect_staff_routes():
     if (request.endpoint or '').startswith('tag_agent_'):
         return tag_printing.authenticate_agent(app)
     # Token-scoped customer invoices remain public. All other business data is staff-only.
-    public = {'login', 'customer_view', 'api_bill_info', 'static'}
+    public = {'login', 'customer_view', 'api_bill_info', 'website_price_catalogue', 'static'}
     if request.endpoint and request.endpoint not in public and 'user' not in session:
         if request.path.startswith('/api/') or request.endpoint in {'outstanding_summary', 'export_report', 'export_daily'}:
             return jsonify(success=False, message='Please log in'), 401
@@ -308,6 +308,30 @@ def apply_subscription_credit_for_bill(bill_id, conn, cur):
 @login_required
 def home():
     return render_template("home.html")
+
+
+@app.get("/api/website-prices")
+def website_price_catalogue():
+    from contextlib import closing
+
+    expected = os.environ.get("FT_WEBSITE_PRICES_SECRET", "")
+    supplied = request.headers.get("X-FT-Prices-Secret", "")
+    if not expected or not secrets.compare_digest(expected.encode(), supplied.encode()):
+        return jsonify(error="Not authorized"), 401
+    try:
+        # Open read-only; this feed never writes or adjusts SQLite journal settings.
+        address = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(address, uri=True, timeout=2)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                """SELECT category, item_name, rate_order, display_rate
+                   FROM website_price_rates WHERE is_published = 1
+                   ORDER BY item_order, rate_order"""
+            ).fetchall()
+    except sqlite3.Error:
+        app.logger.exception("Website price catalogue unavailable")
+        return jsonify(error="Catalogue unavailable"), 503
+    return jsonify(rates=[dict(row) for row in rows])
 
 
 @app.route("/website-prices", methods=["GET", "POST"])
@@ -906,6 +930,33 @@ def generate_bill():
     return jsonify(success=False, message='Use the billing form to create a saved invoice'), 501
 
 
+def invoice_wallet_balance(conn, bill_id, customer_id):
+    """Reconstruct the balance after the original bill debit, excluding later activity.
+
+    Ledger IDs define transaction order even if timestamps tie. Later cancellations,
+    top-ups and unrelated spending must not rewrite an old invoice's balance.
+    Incomplete historical ledgers are explicitly unavailable, never guessed from
+    today's cached balance.
+    """
+    anchor=conn.execute("SELECT MAX(id) FROM subscription_ledger WHERE customer_id=? AND bill_id=? AND txn_type='DEBIT'",
+                        (customer_id,bill_id)).fetchone()[0]
+    if anchor is None:
+        return None
+    balance=money(0)
+    signs={'CREDIT':1,'REVERSAL':1,'DEBIT':-1,'ADJUST':-1}
+    for row in conn.execute('SELECT txn_type,amount FROM subscription_ledger WHERE customer_id=? AND id<=? ORDER BY id',
+                            (customer_id,anchor)):
+        if row['txn_type'] not in signs:
+            return None
+        try:
+            balance+=signs[row['txn_type']]*money(row['amount'])
+        except ValueError:
+            return None
+        if balance<0:
+            return None
+    return float(balance)
+
+
 def invoice_context(bill_id=None, token=None, make_qr=True):
     conn = get_db_connection()
     try:
@@ -925,19 +976,42 @@ def invoice_context(bill_id=None, token=None, make_qr=True):
                 bill[dest] = bill[source]
         debit = conn.execute("SELECT COALESCE(SUM(amount),0) FROM subscription_ledger WHERE bill_id=? AND txn_type='DEBIT'", (bill['id'],)).fetchone()[0]
         amounts = totals(bill, items, debit, bill['is_paid'])
-        wallet = conn.execute('SELECT current_balance FROM customer_subscriptions WHERE customer_id=?', (bill['customer_id'],)).fetchone()
+        wallet_balance = invoice_wallet_balance(conn, bill['id'], bill['customer_id'])
         # QR payments are temporarily removed from bills. Keep the context field
         # and function argument for compatibility with existing invoice callers.
         qr_filename = None
-        return dict(bill=bill, items=items, qr_image=qr_filename, final_total=amounts['final_payable'], wallet_balance=float(wallet[0]) if wallet else 0, **amounts)
+        return dict(bill=bill, items=items, qr_image=qr_filename, final_total=amounts['final_payable'], wallet_balance=wallet_balance, **amounts)
     finally:
         conn.close()
+
+
+def invoice_back_target(value):
+    """Only link back to a read-only staff screen, never a posted billing form."""
+    if not value or not value.startswith('/') or value.startswith('//') or any(c in value for c in ('\\', '\r', '\n')):
+        return None
+    parsed=urlsplit(value)
+    if parsed.scheme or parsed.netloc:
+        return None
+    try:
+        endpoint,_=app.url_map.bind('').match(parsed.path,method='GET')
+    except Exception:
+        return None
+    return value if endpoint in {'home','reports','customers','customer_bills','insights'} else None
 
 
 @app.route('/bill/<int:bill_id>')
 @login_required
 def bill_view(bill_id):
-    return render_template('invoice.html', tag_request_key=secrets.token_hex(16), **invoice_context(bill_id=bill_id))
+    back_url = invoice_back_target(request.args.get('return_to'))
+    if not request.args.get('return_to') and request.referrer:
+        source = urlsplit(request.referrer)
+        trusted = {request.host_url.rstrip('/'), (os.environ.get('FT_PUBLIC_ORIGIN') or app.config.get('PUBLIC_ORIGIN') or '').rstrip('/')}
+        if source.scheme + '://' + source.netloc in trusted:
+            back_url = invoice_back_target(urlunsplit(('', '', source.path, source.query, source.fragment)))
+            if back_url:
+                return redirect(url_for('bill_view', bill_id=bill_id, return_to=back_url))
+    return render_template('invoice.html', invoice_back_url=back_url,
+                           tag_request_key=secrets.token_hex(16), **invoice_context(bill_id=bill_id))
 
 
 @app.route('/invoice/pdf/<int:bill_id>')
@@ -1460,7 +1534,7 @@ def edit_bill(bill_id):
 
         conn.commit()
         conn.close()
-        return redirect(url_for("bill_view", bill_id=bill_id))
+        return redirect(url_for("bill_view", bill_id=bill_id, return_to=invoice_back_target(request.args.get("return_to"))))
 
     # Load current bill for display
     bill = cur.execute("SELECT * FROM bills WHERE id = ?", (bill_id,)).fetchone()

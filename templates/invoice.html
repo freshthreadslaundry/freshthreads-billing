@@ -67,6 +67,50 @@
             text-align: right;
         }
         
+        .tag-actions-section {
+            position: static;
+            margin-top: 16px;
+            padding: 12px 0;
+        }
+        .tag-actions {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 8px;
+            align-items: stretch;
+        }
+        .tag-actions form { margin: 0; min-width: 0; display: flex; }
+        .tag-actions .btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            min-width: 0;
+            min-height: 48px;
+            margin: 0;
+            padding: 10px 6px;
+            font-size: 14px;
+        }
+
+        .invoice-controls { position: static; margin-top: 12px; }
+        .invoice-action-row {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+        .invoice-navigation { margin-top: 8px; }
+        .invoice-navigation.with-back { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .invoice-action-row .btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 48px;
+            min-width: 0;
+            width: 100%;
+            margin: 0;
+            padding: 10px 4px;
+            font-size: 14px;
+        }
+
         @media print {
             .screen-only {
                 display: none !important;
@@ -76,13 +120,7 @@
 </head>
 
 <body>
-{% if config.get('TAGS_ENABLED') %}
-<div class="screen-only" style="padding:12px">
-<a class="btn btn-outline-primary" href="{{url_for('tag_preview',bill_id=bill.id)}}">Preview Tags</a>
-<form method="post" action="{{url_for('tag_preview',bill_id=bill.id)}}" style="display:inline">
-<input type="hidden" name="action" value="print"><input type="hidden" name="request_key" value="{{tag_request_key}}"><button class="btn btn-primary">Print Tags</button></form>
-{% for message in get_flashed_messages() %}<p role="alert">{{message}}</p>{% endfor %}
-</div>{% endif %}
+
     <div class="invoice-box">
         <div class="centered">
             <h2 class="shop-name">Fresh Threads Laundry & Dry</h2>
@@ -172,8 +210,8 @@
                     <td style="text-align: right; white-space: nowrap;">- ₹{{ "%.2f"|format(wallet_used) }}</td>
                 </tr>
                 <tr>
-                    <td colspan="3" style="text-align: right;">Wallet Balance</td>
-                    <td style="text-align: right; white-space: nowrap;">₹{{ "%.2f"|format(wallet_balance) }}</td>
+                    <td colspan="3" style="text-align: right;">Wallet Balance After This Bill</td>
+                    <td style="text-align: right; white-space: nowrap;">{% if wallet_balance is not none %}₹{{ "%.2f"|format(wallet_balance) }}{% else %}History unavailable{% endif %}</td>
                 </tr>
                 {% endif %}
                 
@@ -199,7 +237,7 @@
         
         {% elif not bill.is_paid %}
         <div class="text-center mt-2 screen-only">
-            <a href="{{ url_for('edit_bill', bill_id=bill.id) }}" class="btn btn-sm btn-outline-warning">✏️ Edit Bill</a>
+            <a href="{{ url_for('edit_bill', bill_id=bill.id,return_to=invoice_back_url) }}" class="btn btn-sm btn-outline-warning">✏️ Edit Bill</a>
         </div>
         {% endif %}
         
@@ -230,10 +268,29 @@
         </p>
     </div>
     
-    <div class="screen-only text-center mt-3">
-        <button id="printOnly" class="btn btn-sm btn-outline-primary">🖨️ Print</button>
-        <button id="whatsappOnly" class="btn btn-sm btn-outline-success ms-2">📤 WhatsApp</button>
-        <a href="/billing" class="btn btn-sm btn-outline-secondary ms-2">🏠 Home</a>
+{% if config.get('TAGS_ENABLED') %}
+    <div class="screen-only tag-actions-section">
+        <div class="tag-actions" role="group" aria-label="Garment tags">
+            <a class="btn btn-outline-primary" href="{{url_for('tag_preview',bill_id=bill.id,return_to=invoice_back_url)}}">Preview Tags</a>
+            <form method="post" action="{{url_for('tag_preview',bill_id=bill.id,return_to=invoice_back_url)}}">
+                <input type="hidden" name="action" value="print">
+                <input type="hidden" name="request_key" value="{{tag_request_key}}">
+                <button type="submit" class="btn btn-primary">Print Tags</button>
+            </form>
+        </div>
+        {% for message in get_flashed_messages() %}<p role="alert">{{message}}</p>{% endfor %}
+    </div>
+    {% endif %}
+    <div class="screen-only invoice-controls">
+        <div class="invoice-action-row" role="group" aria-label="Invoice actions">
+            <button id="printOnly" class="btn btn-outline-primary">🖨️ Print</button>
+            <button id="whatsappOnly" class="btn btn-outline-success">📤 WhatsApp</button>
+        </div>
+        <nav class="invoice-action-row invoice-navigation {{'with-back' if invoice_back_url else ''}}" aria-label="Invoice navigation">
+            {% if invoice_back_url %}<a id="invoiceBack" href="{{invoice_back_url}}" class="btn btn-outline-secondary">← Back</a>{% endif %}
+            <a id="invoiceHome" href="{{url_for('home')}}" class="btn btn-outline-secondary">🏠 Home</a>
+            <a id="invoiceNewBill" href="{{url_for('billing')}}" class="btn btn-primary">＋ New Bill</a>
+        </nav>
     </div>
     
     

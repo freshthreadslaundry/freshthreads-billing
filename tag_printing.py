@@ -195,7 +195,7 @@ def register(app,path):
                             queue(db,bill_id,key,profile_for(app),request.form.get('label_id') or None)
                 except ValueError as exc:
                     return str(exc),409
-                return redirect(url_for('tag_preview',bill_id=bill_id))
+                return redirect(url_for('tag_preview',bill_id=bill_id,return_to=request.args.get('return_to')))
             try: checked(db,bill_id)
             except ValueError as exc: warning=str(exc)
             total_items=db.execute('SELECT COALESCE(SUM(items),0) FROM bill_items WHERE bill_id=?',(bill_id,)).fetchone()[0]

@@ -430,7 +430,7 @@
                     for (const row of data) {
                       const showBillId = row.bill_id !== lastBillId;
                       html += `<tr>
-        <td>${showBillId ? `<a href="/bill/${row.bill_id}" target="_blank">#${row.bill_id}</a>` : ''}</td>
+        <td>${showBillId ? `<a href="/bill/${row.bill_id}?return_to=${encodeURIComponent(location.pathname + location.search + location.hash)}" target="_blank">#${row.bill_id}</a>` : ''}</td>
         <td>${showBillId ? row.customer_name : ''}</td>
         <td>${showBillId ? row.customer_phone : ''}</td>
         <td>${escapeText(row.service_name)}</td>
@@ -478,7 +478,7 @@
             return `<div class="table-responsive"><table class="table table-sm table-bordered mt-3">
               <thead><tr><th>Bill ID</th><th>Customer</th><th>Phone</th><th>Items</th><th>Amount Due</th><th>Delivery Date</th><th>Payment</th><th>Delivery</th></tr></thead>
               <tbody>${rows.map(row => `<tr data-bill-id="${row.bill_id}">
-                <td><a href="/bill/${row.bill_id}" target="_blank">#${row.bill_id}</a></td>
+                <td><a href="/bill/${row.bill_id}?return_to=${encodeURIComponent(location.pathname + location.search + location.hash)}" target="_blank">#${row.bill_id}</a></td>
                 <td>${escapeText(row.customer_name)}</td><td>${escapeText(row.customer_phone)}</td>
                 <td>${row.items}</td><td>₹${amountText(row.balance_amount)}</td>
                 <td>${row.delivery_date && !Number.isNaN(new Date(row.delivery_date).getTime()) ? formatDate(row.delivery_date) : 'Date needs review'}</td>
@@ -588,7 +588,7 @@
                     document.getElementById("viewBillBtn").addEventListener("click", function () {
                       const billId = document.getElementById("viewBillId").value;
                       if (!billId) return alert("Please enter a Bill ID");
-                      window.open(`/bill/${billId}`, '_blank');
+                      window.open(`/bill/${billId}?return_to=${encodeURIComponent(location.pathname + location.search + location.hash)}`, '_blank');
                     });
                     
                     document.getElementById("previewBillBtn").addEventListener("click", function () {
