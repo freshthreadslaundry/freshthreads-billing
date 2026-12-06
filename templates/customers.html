@@ -144,7 +144,7 @@
               <td>{{ loop.index }}</td>
 
               <td>
-                <b>{{ c.name }}</b><br>
+                <b>{{ c.name }}</b><br><a href="{{url_for('customer_bills',customer_id=c.id)}}">View all bills</a><br>
                 <span class="small-muted">{{ c.customer_type or '' }}</span>
               </td>
 
@@ -212,7 +212,7 @@
         <div class="cust-card p-3" data-id="{{ c.id }}">
           <div class="d-flex justify-content-between align-items-start">
             <div>
-              <div class="fw-bold">{{ c.name }}</div>
+              <div class="fw-bold">{{ c.name }}</div><a class="btn btn-sm btn-outline-primary my-2" href="{{url_for('customer_bills',customer_id=c.id)}}">View all bills</a>
               <div class="small-muted mono">{{ c.phone }}</div>
               <div class="small-muted">{{ c.customer_type or '' }}</div>
             </div>

@@ -406,6 +406,42 @@ def services():
 
     return render_template("services.html", services=services, edit_service=edit_service)
 
+@app.get('/customers/<int:customer_id>/bills')
+@login_required
+def customer_bills(customer_id):
+    page=max(1,request.args.get('page',1,type=int))
+    size=50
+    with get_db_connection() as conn:
+        customer=conn.execute('SELECT * FROM customers WHERE id=?',(customer_id,)).fetchone()
+        if not customer:
+            abort(404)
+        count=conn.execute('SELECT COUNT(*) FROM bills WHERE customer_id=?',(customer_id,)).fetchone()[0]
+        pages=max(1,(count+size-1)//size)
+        page=min(page,pages)
+        rows=conn.execute('''SELECT b.*,s.payment_status,s.delivery_status,
+            (SELECT COALESCE(SUM(amount),0) FROM subscription_ledger l
+             WHERE l.bill_id=b.id AND l.txn_type='DEBIT') AS wallet_used
+            FROM bills b LEFT JOIN bill_status s ON s.bill_id=b.id
+            WHERE b.customer_id=? ORDER BY b.date DESC,b.id DESC LIMIT ? OFFSET ?''',
+            (customer_id,size,(page-1)*size)).fetchall()
+        items={row['id']:[] for row in rows}
+        if rows:
+            ids=list(items)
+            for item in conn.execute('SELECT * FROM bill_items WHERE bill_id IN ('+','.join('?' for _ in ids)+') ORDER BY id',ids):
+                items[item['bill_id']].append(item)
+        bills=[]
+        for row in rows:
+            bill=dict(row)
+            bill['items']=items[bill['id']]
+            bill['item_count']=sum(item['items'] or 0 for item in bill['items'])
+            try:
+                bill['amounts']=totals(bill,bill['items'],bill['wallet_used'],bill['payment_status']=='Paid')
+            except ValueError:
+                bill['amounts']=None
+            bills.append(bill)
+    return render_template('customer_bills.html',customer=customer,bills=bills,count=count,page=page,pages=pages)
+
+
 @app.route("/customers", methods=["GET", "POST"])
 @login_required
 def customers():
