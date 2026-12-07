@@ -1025,9 +1025,63 @@ def generate_pdf(bill_id):
 @app.route("/insights")
 @login_required
 def insights():
-    conn = get_db_connection()
-    return render_template("insights.html", growth=growth_insights(
-        conn, datetime.now(ZoneInfo("Asia/Kolkata")).date()))
+    from insights_explorer import Selection, analyze
+    from math import ceil
+    today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    conn=get_db_connection()
+    conn.execute('BEGIN')  # A consistent read snapshot across invoice/history queries.
+    error=None
+    try:
+        selection=Selection.parse(request.args,today)
+        data=analyze(conn,today,selection)
+        drill=None
+        if request.args.get('drill_start') or request.args.get('drill_end'):
+            try:
+                a=date.fromisoformat(request.args.get('drill_start',''))
+                b=date.fromisoformat(request.args.get('drill_end',''))
+            except ValueError:
+                raise ValueError('Choose a valid chart bucket.')
+            if not selection.start<=a<=b<=selection.end:
+                raise ValueError('Chart bucket must be inside the selected date range.')
+            drill=(a,b)
+    except ValueError as exc:
+        error=str(exc)
+        selection=Selection.parse({},today)
+        data=analyze(conn,today,selection)
+        drill=None
+    selected=data['current']['rows']
+    if drill:
+        selected=[row for row in selected if drill[0]<=row['day']<=drill[1]]
+    selected=sorted(selected,key=lambda row:(row['day'],str(row['date']),row['id']),reverse=True)
+    def link(**changes):
+        values={**selection.params()}
+        for key in ('details','page','drill_start','drill_end'):
+            if request.args.get(key):values[key]=request.args[key]
+        values.update(changes)
+        return url_for('insights',**{key:value for key,value in values.items() if value is not None})
+    if request.args.get('export')=='csv' and not error:
+        import csv
+        from io import StringIO
+        output=StringIO();writer=csv.writer(output)
+        writer.writerow(['Invoice','Customer','Invoice date','Selected date','Selected sales INR',
+                         'Whole invoice due INR','Selected items','Payment status','Delivery status','Services'])
+        def cell(value):
+            text=str(value)
+            return "'"+text if text.lstrip().startswith(('=','+','-','@')) else text
+        for row in selected:
+            writer.writerow([row['id'],cell(row['customer_name']),row['invoice_day'],row['day'],
+              '' if row['sales'] is None else f"{row['sales']:.2f}",'' if row['due'] is None else f"{row['due']:.2f}",
+              row['items'],row['payment'],row['delivery'],cell('; '.join(line['service'] for line in row['selected_lines']))])
+        from flask import Response
+        return Response('\ufeff'+output.getvalue(),mimetype='text/csv',headers={
+            'Content-Disposition':f'attachment; filename="insights-{selection.start}-{selection.end}.csv"'})
+    pages=max(1,ceil(len(selected)/50));page=min(pages,max(1,request.args.get('page',1,type=int)))
+    return render_template('insights.html',data=data,selection=selection,today=today,error=error,
+        filtered=any(request.args.get(key) not in (None,'All','include','invoice','day','sales','15') for key in
+                     ('channel','service','segment','payment','delivery','membership','basis','group','metric','retention_days')),
+        link=link,show_details=request.args.get('details')=='1',detail_rows=selected[(page-1)*50:page*50],
+        detail_count=len(selected),page=page,pages=pages,drill=drill,
+        return_url=request.full_path.rstrip('?')),(400 if error else 200)
 
 
 @app.route("/reports", methods=["GET"])

@@ -92,7 +92,7 @@ class GrowthInsightsTests(unittest.TestCase):
         self.add('2026-10-29')
         r=self.f.client.get('/insights');self.assertEqual(r.status_code,200)
         html=r.get_data(as_text=True)
-        for s in ['Daily sales','New vs repeat','Service mix','Previous 15']:self.assertIn(s,html)
+        for s in ['Build your analysis','New versus existing customers','Service performance','Previous equal-length period']:self.assertIn(s,html)
         for s in ['Synthetic Customer','9000000000','Loading...</p>','Store pulse']:self.assertNotIn(s,html)
         self.assertEqual(fixtures.application.app.test_client().get('/insights').status_code,302)
 
@@ -106,8 +106,8 @@ class GrowthInsightsTests(unittest.TestCase):
         self.assertNotIn('Business growth overview',report.get_data(as_text=True))
         insights=self.f.client.get('/insights').get_data(as_text=True)
         self.assertIn('href="/insights"',insights)
-        self.assertIn('chart-scroll',insights)
-        self.assertIn('channel-cards',insights)
+        self.assertIn('Interactive trend chart',insights)
+        self.assertIn('Order channels',insights)
         self.assertNotIn('href="/reports"',insights)
 
     def test_old_negative_line_preserves_repeat_history_without_crashing(self):
@@ -129,8 +129,11 @@ class GrowthInsightsTests(unittest.TestCase):
         self.assertEqual(d['current']['cohorts'][0]['customers'],1)
         self.assertEqual(sum(d['current']['services'].values()),500)
         # Keep route rendering on the same date as the synthetic data checks.
-        with patch.object(fixtures.application, 'growth_insights',
-                          side_effect=lambda conn, today: growth_insights(conn,date(2026,10,29))):
+        from datetime import datetime
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls,tz=None):return cls(2026,10,29,12,tzinfo=tz)
+        with patch.object(fixtures.application,'datetime',FixedClock):
             html=self.f.client.get('/insights').get_data(as_text=True)
         self.assertIn('Sales data incomplete',html)
         self.assertEqual(self.f.sql('SELECT total FROM bill_items WHERE bill_id=?',(bad,))[0][0],-50)

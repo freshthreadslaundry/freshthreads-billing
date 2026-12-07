@@ -124,3 +124,12 @@ Reports now has a lavender/coral/golden paperwork illustration, bold introductor
 ## Garment tags
 
 See [GARMENT_TAGS.md](GARMENT_TAGS.md) for the synthetic demo, 37 × 50 mm taffeta label preview, TSPL output, mock/store agent, recovery semantics and hardware checklist. Tagging defaults off and requires explicit table initialization/configuration for a real database. Do not run demo/test schemas against a business database.
+
+
+## Interactive Insights
+
+Open Insights, choose dates/comparison and an analysis, then Run analysis. Date shortcuts cover today, 7/30 days, this/last month and year-to-date. Customize channel, service, new/existing customers, payment/delivery status, invoice/scheduled-delivery date, membership lines, daily/weekly/monthly buckets, metric and 15/30/60-day retention. Ranges are limited to 366 days. Comparison supports the preceding equal-length period, last year's dates, custom earlier dates or none. Service tables include comparison sales.
+
+Tap trend bars, service/channel/segment/status links or View matching bills to inspect the filtered invoices, 50 per page. Open invoices retain a Back link to the analysis. CSV exports the matching selection (and drilled date bucket), with text formula protection; it includes customer names and is staff-only. Overview aggregates do not expose customer names. Up to ten named views can be saved per browser; dates remain fixed. URLs can also be bookmarked.
+
+Sales use saved invoice totals after discount/express charges and before wallet/advance. Service and membership-line filters allocate bill value proportionally; money due remains the whole outstanding amount on matching bills. Membership top-ups can be excluded to avoid counting wallet funding as garment revenue. Cancelled/future invoices are excluded. Payment/delivery statuses are current, not historical. Scheduled delivery dates do not prove actual handover. Invalid values are flagged, not corrected. New/repeat classification uses the full non-cancelled invoice history before filters. Retention includes only mature cohorts and measures the second invoice across any service/channel. No business data is changed.

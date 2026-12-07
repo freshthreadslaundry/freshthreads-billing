@@ -32,6 +32,8 @@ class BillingRegressionTests(unittest.TestCase):
         application.DB_PATH = str(Path(self.temp.name) / 'test.db')
         application.app.static_folder = str(Path(self.temp.name) / 'static')
         application.app.config['TESTING'] = True
+        self.addCleanup(application.app.config.update, TAGS_ENABLED=application.app.config.get('TAGS_ENABLED', False))
+        application.app.config['TAGS_ENABLED'] = False  # Tag tests explicitly initialize and enable their own spool.
         self.addCleanup(application.app.config.update, OUTSTANDING_PASSWORD_REQUIRED=application.app.config.get('OUTSTANDING_PASSWORD_REQUIRED', True))
         application.app.config['OUTSTANDING_PASSWORD_REQUIRED'] = True
         self.addCleanup(setattr, application, 'DB_PATH', self.old_db)
