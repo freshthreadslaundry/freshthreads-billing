@@ -133,3 +133,42 @@ Open Insights, choose dates/comparison and an analysis, then Run analysis. Date 
 Tap trend bars, service/channel/segment/status links or View matching bills to inspect the filtered invoices, 50 per page. Open invoices retain a Back link to the analysis. CSV exports the matching selection (and drilled date bucket), with text formula protection; it includes customer names and is staff-only. Overview aggregates do not expose customer names. Up to ten named views can be saved per browser; dates remain fixed. URLs can also be bookmarked.
 
 Sales use saved invoice totals after discount/express charges and before wallet/advance. Service and membership-line filters allocate bill value proportionally; money due remains the whole outstanding amount on matching bills. Membership top-ups can be excluded to avoid counting wallet funding as garment revenue. Cancelled/future invoices are excluded. Payment/delivery statuses are current, not historical. Scheduled delivery dates do not prove actual handover. Invalid values are flagged, not corrected. New/repeat classification uses the full non-cancelled invoice history before filters. Retention includes only mature cohorts and measures the second invoice across any service/channel. No business data is changed.
+
+### Customer portal staff view
+
+When configured, Customers shows a **View customer portal** POST button. It uses
+existing staff authentication and CSRF checks, then posts a signed, single-use,
+60-second customer-scoped handoff to the portal. It does not add a separate staff
+login page. Configure `FT_PORTAL_ORIGIN` (HTTPS, or loopback HTTP locally) and
+`FT_PORTAL_HANDOFF_SECRET` (32+ characters) or `FT_PORTAL_HANDOFF_SECRET_FILE`.
+The portal must share the key, trust the billing origin, consume tickets once
+and enforce read-only staff sessions. No business database migration is needed.
+The feature stays hidden when the origin/key is unconfigured. Never commit the
+shared secret. The local review uses an isolated database copy on port 8087;
+production deployment is not part of this change.
+
+### Production manager-review release — 13 December 2026
+
+The customer dashboard is hosted under the existing authenticated billing domain
+at `/customer-portal/`. Enable it with `FT_PORTAL_STAFF_ENABLED=1` and
+`FT_PORTAL_ORIGIN=https://sta.freshthreadslaundry.co.in/customer-portal`.
+When a separate handoff secret is not configured, a dedicated signing key is
+derived from the existing server secret without changing it. Staff handoffs
+also bind to the current billing session. Sessions and consumed-ticket audit
+records live in private `instance/customer-portal/` SQLite files shared by the
+Gunicorn workers, separate from the business database.
+
+Production serves account assets only after staff authentication and a valid
+customer handoff. There is no customer login page or MSG91 endpoint in this
+release. Profile updates are blocked; account data is read from the live database
+through read-only connections. The public Netlify website is not deployed or
+modified. The dashboard retains the two-card engagement layout and three-hour
+threshold for displayed estimates.
+
+Deployment backup and rollback tooling are on AWS under
+`/home/ec2-user/freshthreads-deployments/staff-portal-20261213/`. The backup uses
+SQLite's online backup API and preserves affected source and private settings.
+Rollback restores application files and the feature-flag service drop-in; it
+intentionally does not restore the business database, avoiding loss of bills
+created after the backup. Run `python3 .../rollback.py` only when reverting this
+release is intended.

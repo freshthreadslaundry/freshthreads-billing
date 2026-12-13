@@ -62,7 +62,7 @@ def protect_staff_routes():
     # Token-scoped customer invoices remain public. All other business data is staff-only.
     public = {'login', 'customer_view', 'api_bill_info', 'website_price_catalogue', 'static'}
     if request.endpoint and request.endpoint not in public and 'user' not in session:
-        if request.path.startswith('/api/') or request.endpoint in {'outstanding_summary', 'export_report', 'export_daily'}:
+        if request.path.startswith(('/api/','/customer-portal/api/')) or request.endpoint in {'outstanding_summary', 'export_report', 'export_daily'}:
             return jsonify(success=False, message='Please log in'), 401
         return redirect(url_for('login'))
     # Reject browser requests initiated by a different origin, including login CSRF.
@@ -96,6 +96,8 @@ def attach_request_security(response):
         token = session.setdefault('csrf_token', secrets.token_hex(32))
         def secure_form(match):
             tag = match.group(0)
+            # The customer handoff is signed and posts to the portal; do not send staff CSRF secrets there.
+            if request.endpoint == 'customer_portal_handoff' and not app.config.get('PORTAL_STAFF_ENABLED'): return tag
             if re.search(r'method\s*=\s*[\"\']?post', tag, re.I):
                 return tag + f'<input type="hidden" name="csrf_token" value="{token}">'
             return tag
@@ -464,6 +466,28 @@ def customer_bills(customer_id):
                 bill['amounts']=None
             bills.append(bill)
     return render_template('customer_bills.html',customer=customer,bills=bills,count=count,page=page,pages=pages)
+
+
+@app.context_processor
+def portal_button_available():
+    from portal_handoff import settings
+    return dict(customer_portal_enabled=bool(settings(app.config)))
+
+
+@app.route('/customers/<int:customer_id>/portal', methods=['POST'])
+@login_required
+def customer_portal_handoff(customer_id):
+    from portal_handoff import settings, mint
+    configured=settings(app.config)
+    if not configured: abort(503, description='Customer portal staff access is not configured.')
+    conn=get_db_connection()
+    try: customer=conn.execute('SELECT id,phone FROM customers WHERE id=?',(customer_id,)).fetchone()
+    finally: conn.close()
+    if not customer: abort(404)
+    origin,secret=configured
+    from customer_portal.server import binding
+    ticket=mint(customer['id'],customer['phone'],session['user'],secret,staff_session=binding() if app.config.get('PORTAL_STAFF_ENABLED') else None)
+    return render_template('portal_handoff.html',portal_origin=origin,ticket=ticket)
 
 
 @app.route("/customers", methods=["GET", "POST"])
@@ -1734,6 +1758,9 @@ def logout():
 app.config.setdefault('TAGS_ENABLED', os.environ.get('FT_TAGS_ENABLED') == '1')
 app.config.setdefault('TAG_AGENT_TOKEN_HASH', os.environ.get('FT_TAG_AGENT_TOKEN_HASH', ''))
 tag_printing.register(app, lambda: DB_PATH)
+
+from customer_portal.server import register as register_customer_portal
+register_customer_portal(app, DB_PATH)
 
 if __name__ == "__main__":
     app.run(host='0.0.0.0', port=5001, debug=False)
