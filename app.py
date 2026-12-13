@@ -60,7 +60,7 @@ def protect_staff_routes():
     if (request.endpoint or '').startswith('tag_agent_'):
         return tag_printing.authenticate_agent(app)
     # Token-scoped customer invoices remain public. All other business data is staff-only.
-    public = {'login', 'customer_view', 'api_bill_info', 'website_price_catalogue', 'static'}
+    public = {'login', 'customer_view', 'api_bill_info', 'website_price_catalogue', 'pickup_status', 'static'}
     if request.endpoint and request.endpoint not in public and 'user' not in session:
         if request.path.startswith(('/api/','/customer-portal/api/')) or request.endpoint in {'outstanding_summary', 'export_report', 'export_daily'}:
             return jsonify(success=False, message='Please log in'), 401
@@ -309,7 +309,43 @@ def apply_subscription_credit_for_bill(bill_id, conn, cur):
 @app.route("/")
 @login_required
 def home():
-    return render_template("home.html")
+    return render_template("home.html", pickup_enabled=pickup_enabled())
+
+
+def pickup_enabled():
+    from contextlib import closing
+
+    with closing(sqlite3.connect(Path(DB_PATH).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        # Preserve existing pickup availability until staff first change it.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='website_pickup'").fetchone():
+            return True
+        row = db.execute("SELECT enabled FROM website_pickup WHERE id=1").fetchone()
+        return bool(row and row[0] == 1)
+
+
+@app.get("/api/pickup-status")
+def pickup_status():
+    response = jsonify(enabled=pickup_enabled())
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.post("/website-pickup")
+@login_required
+def set_website_pickup():
+    from contextlib import closing
+
+    value = request.form.get("enabled")
+    if value not in ("0", "1"):
+        return "Choose on or off", 400
+    with closing(get_db_connection()) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS website_pickup (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))""")
+        db.execute("""INSERT INTO website_pickup(id, enabled) VALUES(1, ?)
+                      ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled""", (int(value),))
+    return redirect(url_for("home", _anchor="website-pickup"))
 
 
 @app.get("/api/website-prices")
