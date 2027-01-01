@@ -53,13 +53,15 @@ class ReconciliationTests(unittest.TestCase):
         page=self.client.get('/bank-reconciliation')
         self.assertEqual(page.status_code,200);self.assertIn(b'csrf-token',page.data)
 
-    def test_latest_two_calendar_days_and_debit_exclusion(self):
+    def test_whole_statement_dates_and_debit_exclusion(self):
         rows=[payment(day='31/12/2026'),payment(reference='2',day='30/12/2026'),payment(reference='3',day='29/12/2026'),['31/12/2026','Rent',1200,None]]
         body=self.analyze(rows).json
-        self.assertEqual(body['summary']['credits'],2)
-        self.assertEqual(body['summary']['total_paise'],100000)
+        self.assertEqual(body['summary']['credits'],3)
+        self.assertEqual(body['summary']['total_paise'],150000)
         self.assertEqual(body['summary']['excluded_debits'],1)
-        self.assertEqual(body['summary']['start'],'2026-12-30')
+        self.assertEqual(body['summary']['start'],'2026-12-29')
+        self.assertEqual(body['summary']['end'],'2026-12-31')
+        self.assertEqual(body['summary']['earliest'],'2026-12-29')
 
     def test_custom_dates_and_empty_period(self):
         response=self.analyze([payment(day='29/12/2026')],start='2026-12-29',end='2026-12-29')
@@ -128,13 +130,12 @@ class ReconciliationTests(unittest.TestCase):
         b=c['bills'][0]
         self.assertEqual((b['id'],b['bill_paise'],b['due_paise']),(bid,35000,30000))
 
-    def test_already_paid_not_actionable_and_cancelled_future_excluded(self):
+    def test_paid_cancelled_and_future_bills_are_completely_excluded(self):
         paid=self.bill(paid=True)
         cancelled=self.bill();self.f.sql('UPDATE bills SET void=1 WHERE id=?',(cancelled,))
         future=self.bill(day='2027-01-01')
         options=self.analyze().json['transactions'][0]['candidates']
-        self.assertEqual([c['bills'][0]['id'] for c in options],[paid])
-        self.assertFalse(options[0]['can_pay']);self.assertIsNone(options[0]['token'])
+        self.assertEqual(options,[])
 
     def test_combined_customer_bills_exact_match_and_atomic_apply(self):
         a=self.bill(200);b=self.bill(300)
@@ -167,8 +168,9 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(self.apply(singles[0]['token']).status_code,200)
         self.assertEqual(self.apply(singles[0]['token']).status_code,409)
         self.assertEqual(self.apply(singles[1]['token']).status_code,409)
-        t=self.analyze().json['transactions'][0]
-        self.assertEqual(t['status'],'Applied through this feature');self.assertEqual(len(t['applied']['bill_ids']),1)
+        response=self.analyze().json
+        self.assertEqual(response['transactions'],[])
+        self.assertEqual(response['summary']['excluded_applied'],1)
         self.assertEqual(self.f.sql("SELECT count(*) FROM bill_status WHERE payment_status='Paid'")[0][0],1)
 
     def test_signature_tampering_and_expiry(self):
@@ -190,6 +192,61 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(self.apply(token).status_code,400)
         self.assertEqual(self.f.sql('SELECT * FROM bank_reconciliation_receipts'),[])
         self.assertEqual(self.f.sql('SELECT * FROM bank_reconciliation_allocations'),[])
+        self.assertEqual(self.f.sql('SELECT payment_status FROM bill_status')[0][0],'Pending')
+
+    def test_statement_date_autofill_never_reads_or_changes_database(self):
+        rows=[payment(day='01/12/2026'),payment(reference='other',day='31/12/2026')]
+        with patch.object(recon,'load_bills',side_effect=AssertionError('Date inspection must not query bills')):
+            response=self.analyze(rows,mode='dates')
+        self.assertEqual(response.status_code,200)
+        self.assertTrue(response.json['dates_only'])
+        self.assertEqual(response.json['summary']['earliest'],'2026-12-01')
+        self.assertEqual(response.json['summary']['latest'],'2026-12-31')
+        self.assertNotIn('transactions',response.json)
+        self.assertEqual(self.f.sql("SELECT name FROM sqlite_master WHERE name LIKE 'bank_reconciliation_%'"),[])
+
+    def test_date_inspection_can_handle_a_period_that_needs_narrowing(self):
+        rows=[payment(reference=str(i)) for i in range(501)]
+        self.assertEqual(self.analyze(rows,mode='dates').status_code,200)
+        self.assertEqual(self.analyze(rows).status_code,400)
+
+    def test_paid_bill_is_not_part_of_combined_match(self):
+        self.bill(300);self.bill(200,paid=True)
+        self.assertEqual(self.analyze([payment(500)]).json['transactions'][0]['candidates'],[])
+
+    def test_only_pending_bills_are_loaded_for_matching_but_apply_can_recheck_paid(self):
+        pending=self.bill();paid=self.bill(paid=True)
+        with fixtures.application.app.test_request_context('/'):
+            conn=fixtures.application.get_db_connection()
+            try:
+                self.assertEqual([b['id'] for b in recon.load_bills(conn,pending_only=True)],[pending])
+                self.assertEqual({b['id'] for b in recon.load_bills(conn)},{pending,paid})
+            finally:conn.close()
+
+    def test_confidence_boundaries_and_payload(self):
+        for score,expected in [(0,'low'),(69,'low'),(70,'medium'),(85,'medium'),(86,'high'),(98,'high')]:
+            self.assertEqual(recon.confidence_level(score),expected)
+        self.bill();c=self.candidate()
+        self.assertEqual(c['confidence_level'],'high')
+        partial=self.candidate([payment(400)])
+        self.assertEqual(partial['score'],70);self.assertEqual(partial['confidence_level'],'medium')
+
+    def test_optional_delivery_on_payment_is_explicit_and_audited(self):
+        bid=self.bill();token=self.candidate()['token']
+        response=self.f.post('/api/bank-reconciliation/apply',json={'token':token,'mark_delivered':True})
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(tuple(self.f.sql('SELECT payment_status,delivery_status FROM bill_status WHERE bill_id=?',(bid,))[0]),('Paid','Delivered'))
+        self.assertIn('Also marked Delivered',self.f.sql('SELECT reason FROM bank_reconciliation_receipts')[0][0])
+        self.assertEqual(self.analyze().json['transactions'],[])
+
+    def test_payment_without_delivery_confirmation_keeps_delivery_status(self):
+        bid=self.bill();self.assertEqual(self.apply(self.candidate()['token']).status_code,200)
+        self.assertEqual(tuple(self.f.sql('SELECT payment_status,delivery_status FROM bill_status WHERE bill_id=?',(bid,))[0]),('Paid','Not Delivered'))
+
+    def test_delivery_flag_rejects_string_values_and_does_not_pay(self):
+        self.bill();token=self.candidate()['token']
+        response=self.f.post('/api/bank-reconciliation/apply',json={'token':token,'mark_delivered':'false'})
+        self.assertEqual(response.status_code,400)
         self.assertEqual(self.f.sql('SELECT payment_status FROM bill_status')[0][0],'Pending')
 
     def test_delivery_uses_existing_action_and_keeps_payment_pending(self):

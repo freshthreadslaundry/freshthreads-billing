@@ -175,40 +175,58 @@ release is intended.
 
 ## Bank statement matching
 
-Staff can open **Home → Bank Matching** or the link on Reports, upload an original
-`.xls` or `.xlsx` bank export, and click **Compare payments**. The first worksheet
-must contain Date, Remarks/Narration and Credit/Deposit columns; Debit and
-Reference/UTR columns are optional. The default period is the statement's latest
-calendar date and the preceding day. Both dates can be set for another period.
-Uploads are limited to 5 MB, 10,000 rows, 100 columns and 500 selected credits.
+Staff can open **Home → Bank Matching** or the link on Reports and upload an
+original `.xls` or `.xlsx` bank export. The first worksheet must contain Date,
+Remarks/Narration and Credit/Deposit columns; Debit and Reference/UTR are optional.
+Selecting a file immediately inspects its dates without querying the billing
+records, fills **From/To** with the whole statement's earliest/latest dates, and
+allows edits before **Compare**. Blank dates also default to the full statement.
+Uploads are limited to 5 MB, 10,000 rows, 100 columns and 500 selected credits;
+date inspection supports a larger credit count so staff can narrow the period.
 Original uploads are processed in memory and are not saved by the application.
 
-Suggestions show payer, reference, received amount, bill number, customer, final
-bill amount, current pending balance, payment/delivery status, evidence, and a
-heuristic confidence score with an estimated range (not a statistical interval).
-The matcher considers unpaid non-void bills created by the payment date, recent
-paid bills (90 days), normalized names/substrings, spelling variants, exact
-amounts, small differences, and combinations of up to four of a named customer's
-12 latest bills per payment status. Dates without bank times cannot establish
-intraday ordering. Top 20 alternatives per payment are shown. Repeated payer
-credits stay separate and payer totals are informational, not automatic allocations.
+Only unpaid, non-void bills with a positive pending balance and a bill date no
+later than the receipt date can be suggested. Paid bills are excluded from both
+individual and combined suggestions. Receipts previously applied through this
+feature are excluded, preventing their reassignment to another pending bill.
+Unmatched credits remain visible with no payment/delivery action.
+
+Results use a compact table: bill customer name (with bill numbers), account name
+from Excel, final bill amount, bank paid amount, confidence, Mark Paid, Mark
+Delivered and View Bill. At mobile widths the first seven columns fit the screen;
+View Bill is reached by horizontal scrolling. Confidence filters are **High
+(>85%)**, **Medium (70–85%, inclusive)** and **Low (<70%)**. Each receipt initially
+shows the highest scoring suggestion in the selected filter; the name cell can
+expand other suggestions (up to the top 20 returned per receipt). Alternatives reuse the same receipt and their amounts
+must not be added together. Tapping a confidence score shows its estimated range,
+evidence, current pending balance, date and bank reference. CSV exports all
+suggestions matching the active confidence/search filters, including alternatives,
+with formula-like text neutralized for Excel.
+
+The matcher retains the existing heuristic scores, normalized names/substrings,
+spelling variants, exact amounts, small differences, and combinations of up to
+four of a named customer's 12 latest pending bills within 90 days. Scores/ranges
+are not statistical probabilities. Dates without bank times cannot establish
+intraday ordering. Repeated payer credits remain separate.
 
 Review and confirm each **Mark Paid** or **Mark Delivered** action. Mark Paid
-fully settles the bill status, like the outstanding report; it does not record a
-partial payment or turn excess money into wallet credit. Amount differences and
-weak name evidence require a review note. Already-paid suggestions cannot be
-paid again. Confirmed bank applications are audited in
-`bank_reconciliation_receipts` and `bank_reconciliation_allocations`, including
-actor, reference, amount, bill IDs, prior dues and review note. Those tables are
-created on first explicit payment application. The signed proposal expires after
-one hour; the server rechecks bills atomically and prevents receipt reuse across
-staff sessions and repeat uploads. Delivery uses the existing staff action.
-Existing manual payment actions outside this feature do not establish a bank
-reference link; review already-paid results before applying any alternatives.
-**Download results CSV** exports the displayed candidate set, with formula-like
-source text neutralized for Excel.
+fully settles bill status; it does not record a partial payment or turn excess
+money into wallet credit. Amount differences and weak name evidence require a
+review note. Because paid bills leave this pending-only list, the payment
+confirmation offers an optional, unchecked **Also mark Delivered** checkbox. If
+selected, both changes are atomic and the choice is included in the audit note.
+Without it, payment leaves delivery status unchanged. Separate delivery actions
+use the existing staff endpoint and leave payment pending.
 
-For the AWS Nginx proxy, back up its configuration before running
-`sudo python3 deployment/bank_matching_upload_limit.py` from the deployed GitHub
-checkout. It allows up to 6 MB of multipart request data only on the analysis
-endpoint; the application enforces the 5 MB Excel-file limit.
+Confirmed applications are audited in `bank_reconciliation_receipts` and
+`bank_reconciliation_allocations`, including actor, reference, amount, bill IDs,
+prior dues and review note. Tables are created on first explicit payment action.
+Signed proposals expire after an hour; the server rechecks bills atomically and
+prevents receipt reuse across staff sessions/reuploads. Manual payment actions
+outside this feature do not establish a bank-reference link.
+
+Production deployment requires explicit signoff under AGENTS.md/DEPLOYMENT.md.
+For the AWS Nginx proxy, the existing route-specific upload limit script is
+`deployment/bank_matching_upload_limit.py`; both date inspection and comparison
+use the same analysis endpoint. The proxy permits 6 MB of multipart data, while
+the application enforces a 5 MB Excel-file limit.

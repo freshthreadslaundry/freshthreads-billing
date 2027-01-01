@@ -129,7 +129,7 @@ def worksheet_rows(data, filename):
         raise StatementError('Could not read this .xlsx file. Upload an original bank Excel export.')
 
 
-def parse_statement(data, filename, start=None, end=None):
+def parse_statement(data, filename, start=None, end=None, dates_only=False):
     rows = worksheet_rows(data, filename)
     aliases = {
         'date': {'date', 'transactiondate', 'txndate', 'postingdate'},
@@ -187,18 +187,19 @@ def parse_statement(data, filename, start=None, end=None):
         raise StatementError('No dated transactions were found.')
     if bool(start) != bool(end):
         raise StatementError('Select both a start date and an end date, or leave both empty.')
+    earliest = min(t['date'] for t in transactions)
     latest = max(t['date'] for t in transactions)
     first, last = parsed_date(start), parsed_date(end)
     if start and (first is None or last is None):
         raise StatementError('Choose valid start and end dates.')
     if not start:
         last = date.fromisoformat(latest)
-        first = last - timedelta(days=1)
+        first = date.fromisoformat(earliest)
     if first > last:
         raise StatementError('Start date must be on or before end date.')
     selected = [t for t in transactions if first.isoformat() <= t['date'] <= last.isoformat()]
     credits = [t for t in selected if t['credit_paise'] > 0]
-    if len(credits) > MAX_CREDITS:
+    if len(credits) > MAX_CREDITS and not dates_only:
         raise StatementError('Choose a shorter period with at most 500 incoming payments.')
     seen, duplicate_count = {}, 0
     unique = []
@@ -210,12 +211,12 @@ def parse_statement(data, filename, start=None, end=None):
             continue
         seen[t['key']] = (t['date'], t['credit_paise'])
         unique.append(t)
-    return unique, dict(start=first.isoformat(), end=last.isoformat(), latest=latest,
+    return unique, dict(start=first.isoformat(), end=last.isoformat(), earliest=earliest, latest=latest,
                         credits=len(unique), total_paise=sum(t['credit_paise'] for t in unique),
                         excluded_debits=sum(bool(t['debit_paise']) for t in selected), duplicate_rows=duplicate_count)
 
 
-def load_bills(conn):
+def load_bills(conn, pending_only=False):
     # All amounts in integer paise, retaining historical signed line totals.
     items = defaultdict(int)
     for row in conn.execute('SELECT bill_id,total FROM bill_items'):
@@ -224,9 +225,10 @@ def load_bills(conn):
     for row in conn.execute("SELECT bill_id,txn_type,amount FROM subscription_ledger WHERE bill_id IS NOT NULL AND txn_type IN ('DEBIT','REVERSAL')"):
         wallets[row['bill_id']] += paise(row['amount']) * (1 if row['txn_type'] == 'DEBIT' else -1)
     result = []
+    pending_filter = " AND COALESCE(s.payment_status,'Pending') != 'Paid'" if pending_only else ""
     for row in conn.execute("""SELECT b.*,c.name AS customer_name,s.payment_status,s.delivery_status
                                FROM bills b JOIN customers c ON c.id=b.customer_id
-                               LEFT JOIN bill_status s ON s.bill_id=b.id WHERE COALESCE(b.void,0)=0"""):
+                               LEFT JOIN bill_status s ON s.bill_id=b.id WHERE COALESCE(b.void,0)=0""" + pending_filter):
         b = dict(row)
         subtotal = items[b['id']]
         discount = paise(Decimal(subtotal) / 100 * Decimal(str(b['discount_value'] or 0)) / 100) if b['discount_type'] == '%' else paise(b['discount_value'])
@@ -268,17 +270,21 @@ def applied_receipts(conn):
     return records
 
 
+def confidence_level(score):
+    return 'high' if score > 85 else 'medium' if score >= 70 else 'low'
+
+
 def candidates(transaction, bills):
     amount = transaction['credit_paise']
     recent = (date.fromisoformat(transaction['date']) - timedelta(days=90)).isoformat()
-    eligible = [b for b in bills if b['date'] and b['date'] <= transaction['date'] and (b['payment_status'] != 'Paid' or b['date'] >= recent)]
+    eligible = [b for b in bills if b['date'] and b['date'] <= transaction['date']
+                and b['payment_status'] != 'Paid' and b['due_paise'] > 0]
     strengths = {name: name_strength(transaction['payer'], name) for name in {b['name'] for b in eligible}}
     output = []
-    exact_pending = [b for b in eligible if b['payment_status'] != 'Paid' and b['due_paise'] == amount]
+    exact_pending = [b for b in eligible if b['due_paise'] == amount]
 
-    def add(group, strength, match_type):
-        paid = all(b['payment_status'] == 'Paid' for b in group)
-        target = sum(b['balance_paise'] for b in group)
+    def add(group, strength):
+        target = sum(b['due_paise'] for b in group)
         diff = amount - target
         exact = diff == 0
         if exact:
@@ -291,50 +297,41 @@ def candidates(transaction, bills):
             score -= 1
         if max(b['date'] for b in group) < recent:
             score -= 15
-        pending_exact = exact_pending
-        if strength == 0 and exact and not paid:
-            score = max(10, score - 5 * max(0, len(pending_exact)-1))
-        reasons = []
-        reasons.append({0:'Amount evidence only; payer name differs',1:'Similar name spelling',2:'Matching name token or truncated name',3:'Matching normalized name or substring'}[strength])
-        reasons.append('Exact combined amount' if exact and len(group)>1 else 'Exact amount' if exact else 'Payment is ₹%.2f %s than bill balance' % (abs(diff)/100, 'more' if diff>0 else 'less'))
-        if paid:
-            reasons.append('Already marked Paid; no payment action available')
-        elif diff < -200:
+        if strength == 0 and exact:
+            score = max(10, score - 5 * max(0, len(exact_pending)-1))
+        reasons = [{0:'Amount evidence only; payer name differs',1:'Similar name spelling',
+                    2:'Matching name token or truncated name',3:'Matching normalized name or substring'}[strength]]
+        reasons.append('Exact combined amount' if exact and len(group)>1 else 'Exact amount' if exact
+                       else 'Payment is ₹%.2f %s than bill balance' % (abs(diff)/100, 'more' if diff>0 else 'less'))
+        if diff < -200:
             reasons.append('Possible partial payment; this does not settle the bill')
-        if strength == 0 and exact and len(pending_exact)>1:
-            reasons.append('%s pending bills share this amount' % len(pending_exact))
-        can_pay = not paid and all(b['payment_status'] != 'Paid' and b['due_paise']>0 for b in group)
-        item = dict(bills=group, score=max(0, score), confidence_low=max(0,score-(8 if strength>=2 and exact else 20)),
-                    confidence_high=min(99,score+(3 if strength>=2 and exact else 15)),
-                    difference_paise=diff, target_paise=target, name_strength=strength,
-                    kind='Already paid' if paid else 'Pending match' if exact else 'Near match' if abs(diff)<=200 else 'Possible partial payment',
-                    reasons=reasons, can_pay=can_pay,
-                    token=proposal(transaction,group) if can_pay else None,
-                    requires_reason=diff!=0 or strength<2)
-        output.append(item)
+        if strength == 0 and exact and len(exact_pending)>1:
+            reasons.append('%s pending bills share this amount' % len(exact_pending))
+        score = max(0, score)
+        output.append(dict(bills=group, score=score, confidence_level=confidence_level(score),
+                           confidence_low=max(0,score-(8 if strength>=2 and exact else 20)),
+                           confidence_high=min(99,score+(3 if strength>=2 and exact else 15)),
+                           difference_paise=diff, target_paise=target, name_strength=strength,
+                           kind='Pending match' if exact else 'Near match' if abs(diff)<=200 else 'Possible partial payment',
+                           reasons=reasons, can_pay=True, token=proposal(transaction,group),
+                           requires_reason=diff!=0 or strength<2))
 
     for b in eligible:
-        paid = b['payment_status'] == 'Paid'
-        if not paid and b['due_paise']<=0:
-            continue
         strength = strengths[b['name']]
-        diff = amount-b['balance_paise']
-        # Unrelated paid bills are shown only for recent exact amounts; old paid name matches are not receipts evidence.
-        if paid and b['date']<recent:
-            continue
-        if diff==0 or (strength and (abs(diff)<=200 or (not paid and strength>=2 and amount<b['balance_paise']))):
-            add([b],strength,'single')
+        diff = amount-b['due_paise']
+        if diff==0 or (strength and (abs(diff)<=200 or (strength>=2 and amount<b['due_paise']))):
+            add([b],strength)
     named = defaultdict(list)
     for b in eligible:
-        if b['date']>=recent and b['balance_paise']>0 and strengths[b['name']]>=1:
-            named[(b['customer_id'], b['payment_status']=='Paid')].append(b)
+        if b['date']>=recent and strengths[b['name']]>=1:
+            named[b['customer_id']].append(b)
     for group in named.values():
-        # Keep exhaustive grouping bounded to the twelve most recent bills per named customer/status.
+        # Keep grouping bounded to the twelve most recent pending bills per named customer.
         group = sorted(group,key=lambda b:(b['date'],b['id']),reverse=True)[:12]
         for n in range(2,min(4,len(group))+1):
             for selected in itertools.combinations(group,n):
-                if sum(b['balance_paise'] for b in selected)==amount:
-                    add(list(selected),min(strengths[b['name']] for b in selected),'group')
+                if sum(b['due_paise'] for b in selected)==amount:
+                    add(list(selected),min(strengths[b['name']] for b in selected))
     output.sort(key=lambda candidate:(candidate['score'],max(b['date'] for b in candidate['bills'])),reverse=True)
     return output
 
@@ -357,18 +354,21 @@ def register(app, connection, credit_wallet):
         if len(data)>MAX_BYTES:
             return jsonify(success=False,message='Upload a file smaller than 5 MB.'),413
         try:
-            transactions, summary = parse_statement(data,upload.filename,request.form.get('start'),request.form.get('end'))
+            dates_only = request.form.get('mode') == 'dates'
+            transactions, summary = parse_statement(data,upload.filename,request.form.get('start'),request.form.get('end'),dates_only=dates_only)
+            if dates_only:
+                return jsonify(success=True,summary=summary,dates_only=True)
             conn = connection()
-            bills = load_bills(conn)
+            bills = load_bills(conn, pending_only=True)
             applied = applied_receipts(conn)
             counts = defaultdict(int)
+            summary['excluded_applied'] = sum(t['key'] in applied for t in transactions)
+            transactions = [t for t in transactions if t['key'] not in applied]
             for transaction in transactions:
                 options = candidates(transaction,bills)
                 transaction['candidate_count'] = len(options)
                 transaction['candidates'] = options[:20]
-                record = applied.get(transaction['key'])
-                transaction['applied'] = record
-                transaction['status'] = 'Applied through this feature' if record else options[0]['kind'] if options else 'Unmatched'
+                transaction['status'] = options[0]['kind'] if options else 'Unmatched'
                 counts[transaction['status']] += 1
             # Same-payer repeated payments stay separate; group totals are evidence, never allocations.
             groups = defaultdict(list)
@@ -379,6 +379,7 @@ def register(app, connection, credit_wallet):
                     for t in group:
                         t['payer_group'] = dict(count=len(group),total_paise=sum(r['credit_paise'] for r in group))
             summary['statuses'] = counts
+            summary['matched_receipts'] = sum(bool(t['candidates']) for t in transactions)
             return jsonify(success=True,summary=summary,transactions=transactions)
         except StatementError as exc:
             return jsonify(success=False,message=str(exc)),400
@@ -392,6 +393,9 @@ def register(app, connection, credit_wallet):
             signed = signer().loads(body.get('token',''),max_age=3600)
         except (BadSignature,TypeError):
             return jsonify(success=False,message='This suggestion expired or is invalid. Compare the statement again.'),400
+        mark_delivered = body.get('mark_delivered', False)
+        if not isinstance(mark_delivered, bool):
+            return jsonify(success=False,message='Delivery confirmation must be true or false.'),400
         receipt = signed['receipt']
         expected = signed['bills']
         reason = str(body.get('reason') or '').strip()[:500]
@@ -418,13 +422,18 @@ def register(app, connection, credit_wallet):
                     conn.rollback()
                     return jsonify(success=False,message='Enter a review note explaining the amount or name difference (at least 8 characters).'),400
             conn.execute('INSERT INTO bank_reconciliation_receipts(receipt_key,reference,payment_date,amount_paise,payer,actor,reason) VALUES (?,?,?,?,?,?,?)',
-                         (receipt['key'],receipt['reference'],receipt['date'],receipt['credit_paise'],receipt['payer'],str(session['user']),reason))
+                         (receipt['key'],receipt['reference'],receipt['date'],receipt['credit_paise'],receipt['payer'],str(session['user']),
+                          reason + (' [Also marked Delivered]' if mark_delivered else '')))
             for b in selected:
                 conn.execute('INSERT INTO bank_reconciliation_allocations(receipt_key,bill_id,due_paise) VALUES (?,?,?)',(receipt['key'],b['id'],b['due_paise']))
                 conn.execute("INSERT INTO bill_status(bill_id,payment_status) VALUES (?,'Paid') ON CONFLICT(bill_id) DO UPDATE SET payment_status='Paid',updated_at=CURRENT_TIMESTAMP",(b['id'],))
+                if mark_delivered:
+                    conn.execute("UPDATE bill_status SET delivery_status='Delivered' WHERE bill_id=?", (b['id'],))
                 credit_wallet(b['id'],conn,conn.cursor())
             conn.commit()
-            return jsonify(success=True,message='Marked bill%s %s as Paid.' % ('s' if len(selected)>1 else '',', '.join('#'+str(b['id']) for b in selected)))
+            return jsonify(success=True,message='Marked bill%s %s as %s.' % (
+                's' if len(selected)>1 else '', ', '.join('#'+str(b['id']) for b in selected),
+                'Paid and Delivered' if mark_delivered else 'Paid'))
         except Exception:
             conn.rollback()
             raise

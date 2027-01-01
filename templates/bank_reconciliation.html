@@ -1,9 +1,38 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f8f6ef"><title>Bank matching · FreshThreads</title><link rel="stylesheet" href="/static/css/bank_reconciliation.css?v=1"><script defer src="/static/bank_reconciliation.js?v=1"></script></head>
-<body><main class="page"><header><a href="/" class="brand">✳ FreshThreads</a><a href="/reports">← Reports</a></header>
-<section class="intro"><span class="eyebrow">PAYMENT REVIEW</span><h1>Match your bank payments.</h1><p>Upload a statement, review the suggested bills, then update the ones you have checked.</p></section>
-<form id="upload-form" class="panel"><div class="upload-grid"><label class="file-label">Bank statement <input id="statement" name="statement" type="file" accept=".xls,.xlsx" required><small>Excel .xls or .xlsx · up to 5 MB · first worksheet</small></label><label>From <input id="start" name="start" type="date"></label><label>To <input id="end" name="end" type="date"></label><button type="submit" id="compare">Compare payments</button></div><p class="hint">Leave both dates empty to use the latest date in the statement and the day before it. Only incoming credits are matched.</p></form>
-<div id="notice" role="status" aria-live="polite" hidden></div>
-<section id="results" hidden><div id="summary" class="summary"></div><div class="toolbar"><label>Show <select id="filter"><option value="all">All payments</option><option value="pending">Pending candidates</option><option value="paid">Already paid candidates</option><option value="unmatched">Unmatched</option><option value="applied">Applied through this feature</option></select></label><label>Find payer or bill <input type="search" id="search" placeholder="Name or bill number"></label><button id="download" type="button" class="secondary">Download results CSV</button></div><p class="hint">Confidence scores and ranges are estimates, not statistical probabilities. Suggestions do not change bills. Each bank credit may be applied once through this feature; repeated payer payments remain separate.</p><div id="payments"></div></section>
-<dialog id="confirm-dialog"><form method="dialog" id="confirm-form"><h2 id="dialog-title">Review payment</h2><p id="dialog-copy"></p><p id="dialog-warning" class="warning" hidden></p><label id="reason-label" hidden>Review note<textarea id="reason" maxlength="500" rows="3" placeholder="Explain how you verified this payment"></textarea></label><div class="dialog-buttons"><button value="cancel" type="button" id="cancel" class="secondary">Cancel</button><button id="save" type="submit">Confirm</button></div><p id="dialog-error" role="alert"></p></form></dialog>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f8f6ef"><title>Bank matching · FreshThreads</title>
+  <link rel="stylesheet" href="/static/css/bank_reconciliation.css?v=2">
+  <script defer src="/static/bank_reconciliation.js?v=2"></script>
+</head>
+<body><main class="page">
+  <header><a href="/" class="brand">✳ FreshThreads</a><a href="/reports">← Reports</a></header>
+  <div class="title-row"><h1>Pending payment matching</h1></div>
+  <form id="upload-form" class="panel">
+    <label class="file-label">Statement <input id="statement" name="statement" type="file" accept=".xls,.xlsx" required aria-describedby="file-hint"></label>
+    <div class="date-row"><label>From <input id="start" name="start" type="date"></label><label>To <input id="end" name="end" type="date"></label><button type="submit" id="compare">Compare</button></div>
+    <small id="file-hint">Excel .xls / .xlsx · max 5 MB. Dates fill from the whole statement and can be changed.</small>
+  </form>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <section id="results" hidden>
+    <div class="toolbar"><label>Confidence <select id="filter"><option value="all">All levels</option><option value="high">High (&gt;85%)</option><option value="medium">Medium (70–85%)</option><option value="low">Low (&lt;70%)</option></select></label><label class="search-label">Find <input type="search" id="search" placeholder="Name or bill #"></label><button id="download" type="button" class="secondary" aria-label="Download filtered results CSV">CSV ↓</button></div>
+    <p id="summary" class="summary"></p>
+    <div id="table-wrap" class="table-wrap" tabindex="0" role="region" aria-label="Pending payment matches. Swipe right for View Bill.">
+      <table id="match-table">
+        <caption class="sr-only">Pending payment suggestions. Alternative suggestions reuse the same bank payment.</caption>
+        <colgroup><col class="name-col"><col class="account-col"><col class="bill-col"><col class="amount-col"><col class="confidence-col"><col class="paid-col"><col class="delivered-col"><col class="view-col"></colgroup>
+        <thead><tr><th scope="col">Name<br><small>from bill</small></th><th scope="col">Account name<br><small>from Excel</small></th><th scope="col">Bill<br>amount ₹</th><th scope="col">Paid<br>amount ₹</th><th scope="col" aria-label="Confidence"><span class="desktop-label">Confidence</span><abbr class="mobile-label" title="Confidence">Conf.</abbr></th><th scope="col">Mark<br>Paid</th><th scope="col">Mark<br>Delivered</th><th scope="col">View<br>Bill</th></tr></thead>
+        <tbody id="payments"></tbody>
+      </table>
+    </div>
+    <p class="hint"><span class="mobile-label">Swipe right for View Bill. </span>Tap confidence for evidence. “+ matches” shows alternatives for the same payment. Scores are estimates.</p>
+  </section>
+  <dialog id="confirm-dialog"><form method="dialog" id="confirm-form">
+    <h2 id="dialog-title">Review payment</h2><p id="dialog-copy"></p><p id="dialog-warning" class="warning" hidden></p>
+    <label id="reason-label" hidden>Review note<textarea id="reason" maxlength="500" rows="3" placeholder="Explain how you verified this payment"></textarea></label>
+    <label id="also-delivered-label" class="check-label" hidden><input id="also-delivered" type="checkbox">Also mark the selected bill(s) Delivered</label>
+    <div class="dialog-buttons"><button type="button" id="cancel" class="secondary">Cancel</button><button id="save" type="submit">Confirm</button></div><p id="dialog-error" role="alert"></p>
+  </form></dialog>
+  <dialog id="details-dialog"><h2>Match details</h2><div id="match-details"></div><div class="dialog-buttons"><button id="close-details" type="button">Close</button></div></dialog>
 </main></body></html>
