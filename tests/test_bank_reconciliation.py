@@ -42,6 +42,49 @@ class ReconciliationTests(unittest.TestCase):
     def apply(self,token,reason=''):
         return self.f.post('/api/bank-reconciliation/apply',json={'token':token,'reason':reason})
 
+    def test_bill_first_includes_unmatched_and_excludes_paid_old_void_and_zero(self):
+        matched=self.bill();unmatched=self.bill(700)
+        self.bill(paid=True);self.bill(day='2026-09-30');self.bill(0)
+        void=self.bill();self.f.sql('UPDATE bills SET void=1 WHERE id=?',(void,))
+        body=self.analyze([payment(payer='Unrelated Account')]).json
+        entries={e['bill']['id']:e for e in body['outstanding_bills']}
+        self.assertEqual(set(entries),{matched,unmatched})
+        self.assertEqual(len(entries[matched]['matches']),1)
+        self.assertEqual(entries[unmatched]['matches'],[])
+        self.assertEqual(body['summary']['outstanding_bills'],2)
+        self.assertEqual(body['summary']['matched_bills'],1)
+
+    def test_bill_first_keeps_alternative_payments_sorted_by_confidence(self):
+        bid=self.bill()
+        body=self.analyze([payment(payer='Unrelated'),payment(reference='second')]).json
+        entry=body['outstanding_bills'][0]
+        self.assertEqual(entry['bill']['id'],bid)
+        options=[body['transactions'][m['transaction_index']]['candidates'][m['candidate_index']] for m in entry['matches']]
+        self.assertEqual([c['score'] for c in options],[98,45])
+        self.assertEqual(self.apply(options[0]['token']).status_code,200)
+        self.assertEqual(self.analyze().json['outstanding_bills'],[])
+
+    def test_bill_first_has_all_bills_even_beyond_twenty_receipt_suggestions(self):
+        ids={self.bill(500) for _ in range(22)}
+        body=self.analyze([payment(payer='Unrelated')]).json
+        self.assertEqual({e['bill']['id'] for e in body['outstanding_bills']},ids)
+        self.assertTrue(all(e['matches'] for e in body['outstanding_bills']))
+        self.assertEqual(body['summary']['matched_bills'],22)
+
+    def test_bill_first_empty_statement_period_keeps_outstanding_bills(self):
+        bid=self.bill()
+        body=self.analyze(start='2026-01-01',end='2026-01-02').json
+        self.assertEqual(body['transactions'],[])
+        self.assertEqual(body['outstanding_bills'][0]['bill']['id'],bid)
+        self.assertEqual(body['outstanding_bills'][0]['matches'],[])
+
+    def test_bill_first_grouped_payment_references_both_bills(self):
+        ids={self.bill(200),self.bill(300)}
+        body=self.analyze().json
+        for entry in body['outstanding_bills']:
+            groups=[body['transactions'][m['transaction_index']]['candidates'][m['candidate_index']] for m in entry['matches']]
+            self.assertTrue(any({b['id'] for b in c['bills']}==ids for c in groups))
+
     def test_staff_auth_csrf_and_cross_origin(self):
         guest=fixtures.application.app.test_client()
         self.assertEqual(guest.get('/bank-reconciliation').status_code,302)

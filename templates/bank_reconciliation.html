@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f8f6ef"><title>Bank matching · FreshThreads</title>
-  <link rel="stylesheet" href="/static/css/bank_reconciliation.css?v=3">
-  <script defer src="/static/bank_reconciliation.js?v=3"></script>
+  <link rel="stylesheet" href="/static/css/bank_reconciliation.css?v=4">
+  <script defer src="/static/bank_reconciliation.js?v=4"></script>
 </head>
 <body><main class="page">
   <header><a href="/" class="brand">✳ FreshThreads</a><a href="/reports">← Reports</a></header>
-  <div class="title-row"><h1>Pending payment matching</h1></div>
+  <div class="title-row"><h1>Outstanding bill matching</h1></div>
   <form id="upload-form" class="panel">
     <label class="file-label">Statement <input id="statement" name="statement" type="file" accept=".pdf,application/pdf,.xls,.xlsx" required aria-describedby="file-hint"></label>
     <div class="date-row"><label>From <input id="start" name="start" type="date"></label><label>To <input id="end" name="end" type="date"></label><button type="submit" id="compare">Compare</button></div>
@@ -17,17 +17,17 @@
   <p id="statement-warning" class="warning statement-warning" role="status" hidden></p>
   <div id="notice" role="status" aria-live="polite" hidden></div>
   <section id="results" hidden>
-    <div class="toolbar"><label>Confidence <select id="filter"><option value="all">All levels</option><option value="high">High (&gt;85%)</option><option value="medium">Medium (70–85%)</option><option value="low">Low (&lt;70%)</option></select></label><label class="search-label">Find <input type="search" id="search" placeholder="Name or bill #"></label><button id="download" type="button" class="secondary" aria-label="Download filtered results CSV">CSV ↓</button></div>
+    <div class="toolbar"><label>Confidence <select id="filter"><option value="all">All levels</option><option value="high">High (&gt;85%)</option><option value="medium">Medium (70–85%)</option><option value="low">Low (&lt;70%)</option><option value="unmatched">No match</option></select></label><label class="search-label">Find <input type="search" id="search" placeholder="Name or bill #"></label><button id="download" type="button" class="secondary" aria-label="Download filtered results CSV">CSV ↓</button></div>
     <p id="summary" class="summary"></p>
     <div id="table-wrap" class="table-wrap" tabindex="0" role="region" aria-label="Pending payment matches. Swipe right for View Bill.">
       <table id="match-table">
-        <caption class="sr-only">Pending payment suggestions. Alternative suggestions reuse the same bank payment.</caption>
+        <caption class="sr-only">Outstanding bills and possible statement payments. A payment can appear against multiple bills; review before marking paid.</caption>
         <colgroup><col class="name-col"><col class="account-col"><col class="bill-col"><col class="amount-col"><col class="confidence-col"><col class="paid-col"><col class="delivered-col"><col class="view-col"></colgroup>
         <thead><tr><th scope="col">Name<br><small>from bill</small></th><th scope="col">Account name<br><small>from statement</small></th><th scope="col">Bill<br>amount ₹</th><th scope="col">Paid<br>amount ₹</th><th scope="col" aria-label="Confidence"><span class="desktop-label">Confidence</span><abbr class="mobile-label" title="Confidence">Conf.</abbr></th><th scope="col">Mark<br>Paid</th><th scope="col">Mark<br>Delivered</th><th scope="col">View<br>Bill</th></tr></thead>
         <tbody id="payments"></tbody>
       </table>
     </div>
-    <p class="hint"><span class="mobile-label">Swipe right for View Bill. </span>Bills from {{ matching_bill_cutoff }} onwards only. Tap confidence for evidence. “+ matches” shows alternatives for the same payment. Scores are estimates.</p>
+    <p class="hint"><span class="mobile-label">Swipe right for View Bill. </span>Bills from {{ matching_bill_cutoff }} onwards only. Tap confidence for evidence. “+ payments” shows alternatives for the same bill. A payment may appear against multiple bills; matching does not allocate it. Scores are estimates.</p>
   </section>
   <dialog id="confirm-dialog"><form method="dialog" id="confirm-form">
     <h2 id="dialog-title">Review payment</h2><p id="dialog-copy"></p><p id="dialog-warning" class="warning" hidden></p>

@@ -372,15 +372,22 @@ def register(app, connection, credit_wallet):
             if dates_only:
                 return jsonify(success=True,summary=summary,dates_only=True)
             conn = connection()
-            bills = load_bills(conn, pending_only=True)
+            bills = [b for b in load_bills(conn, pending_only=True)
+                     if b['date'] >= MATCHING_BILL_CUTOFF and b['due_paise'] > 0]
+            outstanding = {b['id']: dict(bill=b, matches=[]) for b in
+                           sorted(bills, key=lambda b: (b['date'], b['id']), reverse=True)}
             applied = applied_receipts(conn)
             counts = defaultdict(int)
             summary['excluded_applied'] = sum(t['key'] in applied for t in transactions)
             transactions = [t for t in transactions if t['key'] not in applied]
-            for transaction in transactions:
+            for ti, transaction in enumerate(transactions):
                 options = candidates(transaction,bills)
                 transaction['candidate_count'] = len(options)
-                transaction['candidates'] = options[:20]
+                # Retain every supported suggestion so a bill is never hidden by a receipt-level limit.
+                transaction['candidates'] = options
+                for ci, candidate in enumerate(options):
+                    for bill in candidate['bills']:
+                        outstanding[bill['id']]['matches'].append(dict(transaction_index=ti, candidate_index=ci))
                 transaction['status'] = options[0]['kind'] if options else 'Unmatched'
                 counts[transaction['status']] += 1
             # Same-payer repeated payments stay separate; group totals are evidence, never allocations.
@@ -393,7 +400,11 @@ def register(app, connection, credit_wallet):
                         t['payer_group'] = dict(count=len(group),total_paise=sum(r['credit_paise'] for r in group))
             summary['statuses'] = counts
             summary['matched_receipts'] = sum(bool(t['candidates']) for t in transactions)
-            return jsonify(success=True,summary=summary,transactions=transactions)
+            for entry in outstanding.values():
+                entry['matches'].sort(key=lambda m: transactions[m['transaction_index']]['candidates'][m['candidate_index']]['score'], reverse=True)
+            summary['outstanding_bills'] = len(outstanding)
+            summary['matched_bills'] = sum(bool(entry['matches']) for entry in outstanding.values())
+            return jsonify(success=True,summary=summary,transactions=transactions,outstanding_bills=list(outstanding.values()))
         except StatementError as exc:
             return jsonify(success=False,message=str(exc)),400
 

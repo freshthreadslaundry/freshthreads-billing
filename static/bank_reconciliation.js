@@ -77,12 +77,15 @@
     if (!result) return [];
     const filter=$('filter').value, query=$('search').value.trim().toLowerCase();
     const groups=[];
-    result.transactions.forEach((t,ti)=>{
-      if (t.applied) return;
-      const pending=t.candidates.map((c,ci)=>({c,ci})).filter(({c})=>c.bills.every(b=>b.payment_status!=='Paid' && b.due_paise>0));
-      const bankMatches=!query || [t.payer,t.reference].some(value=>String(value||'').toLowerCase().includes(query));
-      const options=pending.filter(({c})=>(filter==='all'||level(c.score)===filter) && (bankMatches||c.bills.some(b=>[b.name,String(b.id)].some(value=>String(value).toLowerCase().includes(query)))));
-      if (options.length || (!pending.length && (filter==='all'||filter==='low') && bankMatches)) groups.push({t,ti,options});
+    result.outstanding_bills.forEach(({bill:b,matches},bi)=>{
+      if (b.payment_status==='Paid' || b.due_paise<=0) return;
+      const pending=matches.map(m=>{
+        const ti=m.transaction_index, ci=m.candidate_index, t=result.transactions[ti];
+        return {t,ti,c:t.candidates[ci],ci};
+      });
+      const billMatches=!query || [b.name,String(b.id)].some(value=>String(value).toLowerCase().includes(query));
+      const options=pending.filter(({t,c})=>(filter==='all'||level(c.score)===filter) && (billMatches||[t.payer,t.reference].some(value=>String(value||'').toLowerCase().includes(query))));
+      if (options.length || (!pending.length && (filter==='all'||filter==='unmatched') && billMatches)) groups.push({b,bi,options});
     });
     return groups;
   }
@@ -92,29 +95,27 @@
     $('table-wrap').style.setProperty('--data-width',`${Math.max(1,width-(window.innerWidth>720 ? 72 : 0))}px`);
   }
   function rowHTML(group, option, alternate=false) {
-    const {t,ti,options}=group, c=option?.c, ci=option?.ci ?? -1;
-    const names=c ? [...new Set(c.bills.map(b=>b.name))].map(escape).join(' / ') : '<span class="unmatched">No pending match</span>';
-    const ids=c ? `<span class="bill-ids">${c.bills.map(b=>'#'+b.id).join(' + ')}</span>` : '';
-    const toggle=!alternate && options.length>1 ? `<button type="button" class="alternatives-toggle" data-action="alternatives" data-ti="${ti}" aria-expanded="${expanded.has(t.key)}" aria-label="${expanded.has(t.key)?'Hide':'Show'} alternative matches for ${escape(t.payer)}">${expanded.has(t.key)?'−': '+'} ${options.length-1} matches</button>` : '';
-    const delivery=c ? c.bills.map(b=>b.delivery_status==='Delivered' ? `<span class="done" aria-label="Bill ${b.id} already delivered">✓${c.bills.length>1?' #'+b.id:''}</span>` : `<button type="button" class="row-action secondary" data-action="delivered" data-bill="${b.id}" data-ti="${ti}" data-ci="${ci}" aria-label="Mark bill ${b.id} Delivered">Deliver${c.bills.length>1?'<br>#'+b.id:''}</button>`).join('') : '—';
-    const score=c?.score ?? 0;
-    return `<tr class="match-row${alternate?' alternative-row':''}" data-ti="${ti}" data-ci="${ci}" data-score="${score}">
-      <td>${names}${ids}${toggle}</td>
-      <td title="${escape(t.date+' · '+(t.reference||'No reference'))}">${escape(t.payer||'Not identified')}</td>
-      <td class="money">${c ? amount(c.bills.reduce((sum,b)=>sum+b.bill_paise,0)) : '—'}</td>
-      <td class="money">${amount(t.credit_paise)}</td>
-      <td class="confidence"><button type="button" class="confidence-chip ${level(score)}" data-action="details" data-ti="${ti}" data-ci="${ci}" aria-label="${score}% confidence. View match details">${score}%</button></td>
-      <td class="action-cell">${c?.can_pay ? `<button type="button" class="row-action" data-action="paid" data-ti="${ti}" data-ci="${ci}" aria-label="Mark bill${c.bills.length>1?'s':''} ${c.bills.map(b=>b.id).join(' and ')} Paid">Paid</button>` : '—'}</td>
+    const {b,bi,options}=group, t=option?.t, ti=option?.ti ?? -1, c=option?.c, ci=option?.ci ?? -1;
+    const toggle=!alternate && options.length>1 ? `<button type="button" class="alternatives-toggle" data-action="alternatives" data-bi="${bi}" aria-expanded="${expanded.has(b.id)}" aria-label="Show alternative payments for bill ${b.id}">${expanded.has(b.id)?'−': '+'} ${options.length-1} payments</button>` : '';
+    const delivery=b.delivery_status==='Delivered' ? `<span class="done" aria-label="Bill ${b.id} already delivered">✓</span>` : `<button type="button" class="row-action secondary" data-action="delivered" data-bill="${b.id}" data-bi="${bi}" data-ti="${ti}" data-ci="${ci}" aria-label="Mark bill ${b.id} Delivered">Deliver</button>`;
+    const score=c?.score;
+    return `<tr class="match-row${alternate?' alternative-row':''}" data-bi="${bi}" data-ti="${ti}" data-ci="${ci}">
+      <td>${escape(b.name)}<span class="bill-ids">#${b.id}</span>${toggle}</td>
+      <td ${t?`title="${escape(t.date+' · '+(t.reference||'No reference'))}"`:''}>${t?escape(t.payer||'Not identified'):'<span class="unmatched">No match found</span>'}</td>
+      <td class="money">${amount(b.bill_paise)}</td>
+      <td class="money">${t?amount(t.credit_paise):'—'}</td>
+      <td class="confidence">${c?`<button type="button" class="confidence-chip ${level(score)}" data-action="details" data-bi="${bi}" data-ti="${ti}" data-ci="${ci}" aria-label="${score}% confidence. View match details">${score}%</button>`:'—'}</td>
+      <td class="action-cell">${c?.can_pay ? `<button type="button" class="row-action" data-action="paid" data-bi="${bi}" data-ti="${ti}" data-ci="${ci}" aria-label="Mark bill${c.bills.length>1?'s':''} ${c.bills.map(b=>b.id).join(' and ')} Paid">${c.bills.length>1?'Pay '+c.bills.length+' bills':'Paid'}</button>` : '—'}</td>
       <td class="action-cell">${delivery}</td>
-      <td>${c ? c.bills.map(b=>`<a class="bill-link" href="/bill/${b.id}" aria-label="View bill ${b.id}">#${b.id} ↗</a>`).join('') : '—'}</td>
+      <td><a class="bill-link" href="/bill/${b.id}" aria-label="View bill ${b.id}">#${b.id} ↗</a></td>
     </tr>`;
   }
   function render() {
     const groups=matchingGroups(), s=result.summary;
     $('results').hidden=false;
     showWarnings(s);
-    $('summary').textContent=`${groups.length} receipts shown · ${s.credits} statement credits (${money(s.total_paise)}) · ${s.matched_receipts} with pending matches${s.excluded_applied?' · '+s.excluded_applied+' previously applied, excluded':''}`;
-    $('payments').innerHTML=groups.map(group=>rowHTML(group,group.options[0])+(expanded.has(group.t.key)?group.options.slice(1).map(option=>rowHTML(group,option,true)).join(''):'')).join('') || '<tr><td colspan="8" class="empty">No pending matches or receipts for this filter.</td></tr>';
+    $('summary').textContent=`${groups.length} outstanding bills shown · ${s.outstanding_bills} outstanding · ${s.matched_bills} with possible payments · ${s.outstanding_bills-s.matched_bills} with no match · ${s.credits} statement credits (${money(s.total_paise)})${s.excluded_applied?' · '+s.excluded_applied+' previously applied, excluded':''}`;
+    $('payments').innerHTML=groups.map(group=>rowHTML(group,group.options[0])+(expanded.has(group.b.id)?group.options.slice(1).map(option=>rowHTML(group,option,true)).join(''):'')).join('') || '<tr><td colspan="8" class="empty">No outstanding bills for this filter.</td></tr>';
     syncTableWidth();
   }
   async function compare(preserve=false) {
@@ -133,7 +134,7 @@
       result=body;
       $('start').value=body.summary.start; $('end').value=body.summary.end;
       render();
-      notice(preserve?'Pending matches refreshed.':'Comparison ready. Only unpaid bills are suggested.');
+      notice(preserve?'Pending matches refreshed.':'Comparison ready. Outstanding bills checked against the statement. Bills without a payment match are included.');
       return true;
     } catch(error) {
       if (version===generation) { result=null; $('results').hidden=true; notice(error.message,true); }
@@ -157,27 +158,28 @@
   $('payments').addEventListener('click',event=>{
     const button=event.target.closest('button[data-action]');
     if (!button || !result || busy) return;
-    const ti=Number(button.dataset.ti),ci=Number(button.dataset.ci),t=result.transactions[ti],c=t.candidates[ci];
+    const bi=Number(button.dataset.bi), b=result.outstanding_bills[bi]?.bill;
+    const ti=Number(button.dataset.ti),ci=Number(button.dataset.ci),t=result.transactions[ti],c=t?.candidates[ci];
     const action=button.dataset.action;
     if (action==='alternatives') {
-      if (expanded.has(t.key)) expanded.delete(t.key); else expanded.add(t.key);
+      if (expanded.has(b.id)) expanded.delete(b.id); else expanded.add(b.id);
       render(); return;
     }
     if (action==='details') {
       $('match-details').textContent=`Account name: ${t.payer}\nBank payment: ${money(t.credit_paise)} · ${t.date}\nReference: ${t.reference||'Not supplied'}\n${sourceLocation(t)}\n\n`+(c ? `${c.bills.map(b=>`#${b.id} · ${b.name}\nBill ${money(b.bill_paise)} · pending ${money(b.due_paise)} · ${b.date}`).join('\n\n')}\n\nConfidence: ${c.score}% (${c.confidence_low}–${c.confidence_high}% estimated range)\n${c.reasons.join('\n')}` : 'No supported pending bill match.\nConfidence: 0% (0–10% estimated range).')+(t.payer_group?`\n\n${t.payer_group.count} credits from this account total ${money(t.payer_group.total_paise)} in this period. Allocate each credit separately.`:'')+(t.candidate_count>t.candidates.length?`\n\nShowing the top ${t.candidates.length} of ${t.candidate_count} suggestions.`:'');
       $('details-dialog').showModal(); return;
     }
-    if (!c) return;
     const paid=action==='paid';
-    pendingAction={paid,token:c.token,billId:Number(button.dataset.bill),generation};
+    if (paid && !c) return;
+    pendingAction={paid,token:c?.token,billId:Number(button.dataset.bill),generation};
     $('dialog-title').textContent=paid?'Mark bill'+(c.bills.length>1?'s':'')+' Paid?':'Mark #'+pendingAction.billId+' Delivered?';
     $('dialog-copy').textContent=paid?`${t.payer} paid ${money(t.credit_paise)} on ${t.date}.\n${c.bills.map(b=>'#'+b.id+' · '+b.name+' · bill '+money(b.bill_paise)+' · pending '+money(b.due_paise)).join('\n')}\nThis fully settles the selected bills, which will leave this pending-only list.`:'Confirm that this order has been handed over to the customer. Payment status stays pending.';
     const mismatch=paid && c.difference_paise!==0;
     $('dialog-warning').hidden=!mismatch;
     $('dialog-warning').textContent=mismatch?`The credit is ${money(Math.abs(c.difference_paise))} ${c.difference_paise>0?'more':'less'} than the selected balance. Marking Paid clears the whole pending balance; it does not record a partial payment or wallet credit for excess money.`:'';
-    $('reason-label').hidden=!(paid && c.requires_reason);
-    $('reason').required=paid && c.requires_reason; $('reason').minLength=paid && c.requires_reason?8:0; $('reason').value='';
-    $('also-delivered-label').hidden=!(paid && c.bills.some(b=>b.delivery_status!=='Delivered'));
+    $('reason-label').hidden=!(paid && c?.requires_reason);
+    $('reason').required=paid && c?.requires_reason; $('reason').minLength=paid && c?.requires_reason?8:0; $('reason').value='';
+    $('also-delivered-label').hidden=!(paid && c?.bills.some(b=>b.delivery_status!=='Delivered'));
     $('also-delivered').checked=false;
     $('dialog-error').textContent=''; $('save').disabled=false;
     $('confirm-dialog').showModal();
@@ -205,9 +207,9 @@
   $('download').addEventListener('click',()=>{
     if (!result) return;
     const rows=[['Name (from bill)','Account name (statement)','Bill amount INR','Paid amount INR','Confidence %','Confidence level','Bill numbers','Pending balance INR','Payment date','Reference','Estimated range %','Evidence','Source','Source page','Source row']];
-    matchingGroups().forEach(({t,options})=>(options.length?options:[null]).forEach(option=>{
-      const c=option?.c;
-      rows.push([c?[...new Set(c.bills.map(b=>b.name))].join(' + '):'',t.payer,c?(c.bills.reduce((sum,b)=>sum+b.bill_paise,0)/100).toFixed(2):'',(t.credit_paise/100).toFixed(2),c?.score??0,level(c?.score??0),c?c.bills.map(b=>b.id).join(' + '):'',c?(c.target_paise/100).toFixed(2):'',t.date,t.reference,c?`${c.confidence_low}–${c.confidence_high}`:'0–10',c?c.reasons.join('; '):'No supported pending match',t.source_format||'Excel',t.source_page||'',t.row]);
+    matchingGroups().forEach(({b,options})=>(options.length?options:[null]).forEach(option=>{
+      const c=option?.c,t=option?.t;
+      rows.push([b.name,t?.payer||'',(b.bill_paise/100).toFixed(2),t?(t.credit_paise/100).toFixed(2):'',c?.score??'',c?level(c.score):'No match',b.id,(b.due_paise/100).toFixed(2),t?.date||'',t?.reference||'',c?`${c.confidence_low}–${c.confidence_high}`:'',c?c.reasons.join('; ')+(c.bills.length>1?'; Payment covers bills '+c.bills.map(b=>b.id).join(' + '):''):'No match found',t?.source_format||'',t?.source_page||'',t?.row||'']);
     }));
     const cell=value=>{let text=String(value??''); if(/^[\s]*[=+\-@\t\r]/.test(text)) text="'"+text; return '"'+text.replace(/"/g,'""')+'"';};
     const blob=new Blob(['\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});

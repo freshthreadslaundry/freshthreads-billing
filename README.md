@@ -214,16 +214,22 @@ older bills cannot be paid using a previously issued bank-matching suggestion.
 This does not change historical bills or the separate outstanding report. Paid bills are excluded from both
 individual and combined suggestions. Receipts previously applied through this
 feature are excluded, preventing their reassignment to another pending bill.
-Unmatched credits remain visible with no payment/delivery action.
+Results start from every non-void outstanding bill with a positive balance dated
+on or after 1 October 2026, including bills with no matching statement credit.
+The From/To fields filter statement payments, not the outstanding bill list.
+Paid bills never appear. Unmatched bills retain View Bill and delivery actions;
+Mark Paid requires a supported payment suggestion.
 
 Results use a compact table: bill customer name (with bill numbers), account name
 from the statement, final bill amount, bank paid amount, confidence, Mark Paid, Mark
 Delivered and View Bill. At mobile widths the first seven columns fit the screen;
 View Bill is reached by horizontal scrolling. Confidence filters are **High
-(>85%)**, **Medium (70–85%, inclusive)** and **Low (<70%)**. Each receipt initially
-shows the highest scoring suggestion in the selected filter; the name cell can
-expand other suggestions (up to the top 20 returned per receipt). Alternatives reuse the same receipt and their amounts
-must not be added together. Tapping a confidence score shows its estimated range,
+(>85%)**, **Medium (70–85%, inclusive)** and **Low (<70%)**. A separate **No match** filter shows bills without a supported statement payment.
+Each bill initially shows its highest scoring payment in the selected filter;
+the name cell expands alternative payments. All supported bill suggestions are
+retained, including those beyond the previous 20 suggestions per receipt.
+A receipt may appear against more than one bill; it is not allocated until
+confirmed. Combined-payment actions explicitly identify every bill being settled. Tapping a confidence score shows its estimated range,
 evidence, current pending balance, date and bank reference. CSV exports all
 suggestions matching the active confidence/search filters, including alternatives,
 with formula-like text neutralized for Excel.
