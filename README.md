@@ -172,3 +172,43 @@ Rollback restores application files and the feature-flag service drop-in; it
 intentionally does not restore the business database, avoiding loss of bills
 created after the backup. Run `python3 .../rollback.py` only when reverting this
 release is intended.
+
+## Bank statement matching
+
+Staff can open **Home → Bank Matching** or the link on Reports, upload an original
+`.xls` or `.xlsx` bank export, and click **Compare payments**. The first worksheet
+must contain Date, Remarks/Narration and Credit/Deposit columns; Debit and
+Reference/UTR columns are optional. The default period is the statement's latest
+calendar date and the preceding day. Both dates can be set for another period.
+Uploads are limited to 5 MB, 10,000 rows, 100 columns and 500 selected credits.
+Original uploads are processed in memory and are not saved by the application.
+
+Suggestions show payer, reference, received amount, bill number, customer, final
+bill amount, current pending balance, payment/delivery status, evidence, and a
+heuristic confidence score with an estimated range (not a statistical interval).
+The matcher considers unpaid non-void bills created by the payment date, recent
+paid bills (90 days), normalized names/substrings, spelling variants, exact
+amounts, small differences, and combinations of up to four of a named customer's
+12 latest bills per payment status. Dates without bank times cannot establish
+intraday ordering. Top 20 alternatives per payment are shown. Repeated payer
+credits stay separate and payer totals are informational, not automatic allocations.
+
+Review and confirm each **Mark Paid** or **Mark Delivered** action. Mark Paid
+fully settles the bill status, like the outstanding report; it does not record a
+partial payment or turn excess money into wallet credit. Amount differences and
+weak name evidence require a review note. Already-paid suggestions cannot be
+paid again. Confirmed bank applications are audited in
+`bank_reconciliation_receipts` and `bank_reconciliation_allocations`, including
+actor, reference, amount, bill IDs, prior dues and review note. Those tables are
+created on first explicit payment application. The signed proposal expires after
+one hour; the server rechecks bills atomically and prevents receipt reuse across
+staff sessions and repeat uploads. Delivery uses the existing staff action.
+Existing manual payment actions outside this feature do not establish a bank
+reference link; review already-paid results before applying any alternatives.
+**Download results CSV** exports the displayed candidate set, with formula-like
+source text neutralized for Excel.
+
+For the AWS Nginx proxy, back up its configuration before running
+`sudo python3 deployment/bank_matching_upload_limit.py` from the deployed GitHub
+checkout. It allows up to 6 MB of multipart request data only on the analysis
+endpoint; the application enforces the 5 MB Excel-file limit.

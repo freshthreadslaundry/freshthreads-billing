@@ -65,6 +65,9 @@ def protect_staff_routes():
         if request.path.startswith(('/api/','/customer-portal/api/')) or request.endpoint in {'outstanding_summary', 'export_report', 'export_daily'}:
             return jsonify(success=False, message='Please log in'), 401
         return redirect(url_for('login'))
+    # Bound statement bodies before CSRF form parsing can consume a large multipart upload.
+    if request.endpoint == 'bank_reconciliation_analyze' and request.content_length and request.content_length > 5 * 1024 * 1024 + 128 * 1024:
+        return jsonify(success=False, message='Upload a file smaller than 5 MB.'), 413
     # Reject browser requests initiated by a different origin, including login CSRF.
     if request.method in {'POST', 'PUT', 'DELETE', 'PATCH'}:
         origin = request.headers.get('Origin')
@@ -1797,6 +1800,9 @@ tag_printing.register(app, lambda: DB_PATH)
 
 from customer_portal.server import register as register_customer_portal
 register_customer_portal(app, DB_PATH)
+
+from bank_reconciliation import register as register_bank_reconciliation
+register_bank_reconciliation(app, get_db_connection, apply_subscription_credit_for_bill)
 
 if __name__ == "__main__":
     app.run(host='0.0.0.0', port=5001, debug=False)
