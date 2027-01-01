@@ -3,6 +3,8 @@ import io
 import unittest
 from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
+from reportlab.platypus import Table, TableStyle
+from reportlab.lib import colors
 from bank_statement_pdf import read_pdf_statement, PdfStatementError
 from bank_reconciliation import parse_statement
 import test_regressions as fixtures
@@ -35,6 +37,16 @@ def pdf(pages):
 
 def one_credit(payer='Synthetic Customer',amount='500.00',reference='123456789001',day='31-Dec-26'):
     return pdf([[HEADER,row(day,'UPI/'+reference+'/CR/'+payer+'/HDF/UPI',credit=amount,balance='1,500.00'),total('0.00',amount)]])
+
+
+def web_pdf(rows, debit_total='100.00', credit_total='500.00'):
+    out=io.BytesIO();c=canvas.Canvas(out,pagesize=(595,842))
+    headings=['Date','Value Date','CHQ','Remarks','COD','Debit','Credit','Balance']
+    table=Table([headings,*rows],colWidths=[56,56,28,186,32,62,62,62])
+    table.setStyle(TableStyle([('GRID',(0,0),(-1,-1),.5,colors.black),('FONTNAME',(0,0),(-1,-1),'Courier'),('FONTSIZE',(0,0),(-1,-1),7),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('ALIGN',(5,0),(-1,-1),'RIGHT')]))
+    _,height=table.wrap(544,700);table.drawOn(c,25,790-height)
+    c.setFont('Courier',7);c.drawString(300,760-height,'Total: '+debit_total+' '+credit_total)
+    c.save();return out.getvalue()
 
 
 class PdfParsingTests(unittest.TestCase):
@@ -105,6 +117,50 @@ class PdfParsingTests(unittest.TestCase):
         encrypted=io.BytesIO();writer.write(encrypted)
         with self.assertRaisesRegex(PdfStatementError,'Password-protected'):read_pdf_statement(encrypted.getvalue())
         with self.assertRaisesRegex(PdfStatementError,'1 to 50'):read_pdf_statement(pdf([[HEADER]]*51))
+
+    def test_encrypted_pdf_that_opens_without_password_is_supported(self):
+        writer=PdfWriter();writer.append(PdfReader(io.BytesIO(one_credit())))
+        writer.encrypt(user_password='',owner_password='synthetic-owner-password')
+        out=io.BytesIO();writer.write(out)
+        tx,summary=parse_statement(out.getvalue(),'bank.pdf')
+        self.assertEqual(tx[0]['credit_paise'],50000)
+        self.assertEqual(summary['credits'],1)
+
+    def test_web_pdf_blank_debit_credit_cells_and_wrapped_names(self):
+        raw=web_pdf([
+            ['31/12/2026','31/12/2026','','UPI/123456789001/CR/Synthetic\nCustomer/HDF/UPI','TRF','','500.00','1,500.00'],
+            ['30/12/2026','30/12/2026','','UPI/123456789002/DR/Other\nPerson/HDF/UPI','TRF','100.00','','1,000.00']])
+        tx,summary=parse_statement(raw,'web.pdf')
+        self.assertEqual(len(tx),1);self.assertEqual(tx[0]['payer'],'Synthetic Customer')
+        self.assertEqual(summary['excluded_debits'],1);self.assertTrue(summary['pdf_balances_verified'])
+        self.assertEqual(summary['warnings'],[])
+
+    def test_web_pdf_vertically_centred_date_keeps_neft_narration(self):
+        raw=web_pdf([
+            ['31/12/2026','31/12/2026','','UPI/123456789001/CR/Synthetic\nCustomer/HDF/UPI','TRF','','500.00','1,500.00'],
+            ['30/12/2026','30/12/2026','','NEFT-IBKL-IOBAN8202612301234-\nOTHER PERSON-Bill','TRF','100.00','','1,000.00']])
+        rows,summary=read_pdf_statement(raw)
+        self.assertEqual(rows[1][1],'UPI/123456789001/CR/Synthetic Customer/HDF/UPI')
+        self.assertEqual(rows[2][1],'NEFT-IBKL-IOBAN8202612301234-OTHER PERSON-Bill')
+        self.assertEqual(summary['pdf_transactions'],2)
+
+    def test_web_pdf_rejects_both_amounts_or_wrong_running_balance(self):
+        for debit,credit,balance in [('10.00','500.00','1,500.00'),('','500.00','1,600.00')]:
+            raw=web_pdf([
+                ['31/12/2026','31/12/2026','','UPI/123456789001/CR/Synthetic\nCustomer/HDF/UPI','TRF',debit,credit,balance],
+                ['30/12/2026','30/12/2026','','UPI/123456789002/DR/Other\nPerson/HDF/UPI','TRF','100.00','','1,000.00']])
+            with self.assertRaises(PdfStatementError):read_pdf_statement(raw)
+
+    def test_web_pdf_with_blank_password_encryption_has_same_receipt_key(self):
+        raw=web_pdf([
+            ['31/12/2026','31/12/2026','','UPI/123456789001/CR/Synthetic\nCustomer/HDF/UPI','TRF','','500.00','1,500.00'],
+            ['30/12/2026','30/12/2026','','UPI/123456789002/DR/Other\nPerson/HDF/UPI','TRF','100.00','','1,000.00']])
+        writer=PdfWriter();writer.append(PdfReader(io.BytesIO(raw)))
+        writer.encrypt(user_password='',owner_password='synthetic-owner-password')
+        out=io.BytesIO();writer.write(out)
+        tx,_=parse_statement(out.getvalue(),'web.pdf')
+        original,_=parse_statement(one_credit(),'bank.pdf')
+        self.assertEqual(tx[0]['key'],original[0]['key'])
 
     def test_dates_and_custom_period_work_for_pdf(self):
         raw=pdf([[HEADER,row('01-Jan-27','UPI/123456789001/CR/Customer/HDF/UPI',credit='500.00',balance='1,500.00'),row('01-Dec-26','UPI/123456789002/CR/Other/HDF/UPI',credit='200.00',balance='1,000.00')]])

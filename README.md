@@ -187,6 +187,9 @@ Original uploads are processed in memory and are not saved by the application.
 
 Text-based PDFs with the supported bank table layout (Date/Value Date,
 Particulars, Reference, Type, Debit, Credit, Balance) are read with `pypdf`.
+The web-export layout (Date, Value Date, CHQ, Remarks, COD, Debit, Credit, Balance)
+uses visible table-cell boundaries via `pdfplumber`, including blank amount cells
+and vertically centred dates beside multiline narrations.
 Wrapped narrations, amount cells on continuation lines and transaction blocks
 across page breaks are combined before reading monetary columns. The parser
 checks debit/credit direction, adjacent running balances and any printed totals.
@@ -194,7 +197,10 @@ It rejects unreadable/ambiguous rows instead of guessing. Small footer differenc
 consistent with rounding are shown as warnings only when running balances
 reconcile; matching always uses individual printed transaction amounts. PDFs
 are limited to 50 pages and bounded expanded content/text sizes. Scanned,
-partially unreadable, password-protected and unsupported layouts are rejected.
+partially unreadable, password-required and unsupported layouts are rejected.
+An encryption flag alone is not treated as a password requirement: PDFs that
+authenticate with the standard empty opening password are read normally. No
+password guessing or removal is performed.
 
 PDF page/transaction provenance is retained in match details and CSV exports.
 UPI references remain unchanged across PDF and Excel imports, so duplicate

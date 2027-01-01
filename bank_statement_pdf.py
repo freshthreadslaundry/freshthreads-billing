@@ -90,15 +90,115 @@ def _verify_balances(records):
     return True
 
 
+def _complete_statement(records, pages, totals):
+    balances_verified = _verify_balances(records)
+    credit_total = sum(r['credit_paise'] for r in records)
+    debit_total = sum(r['debit_paise'] for r in records)
+    warnings = []
+    controls = dict(source_format='PDF', pdf_pages=pages, pdf_transactions=len(records),
+                    pdf_rows_credit_total_paise=credit_total, pdf_rows_debit_total_paise=debit_total,
+                    pdf_balances_verified=balances_verified)
+    if len(totals) > 1:
+        raise PdfStatementError('Found multiple summary totals in the PDF. Please upload one complete account statement.')
+    if totals:
+        printed_debit, printed_credit = totals[0]
+        controls.update(pdf_footer_debit_total_paise=printed_debit, pdf_footer_credit_total_paise=printed_credit)
+        for name, calculated, printed in [('credit', credit_total, printed_credit), ('debit', debit_total, printed_debit)]:
+            difference = abs(calculated - printed)
+            if difference > len(records) or (difference and not balances_verified):
+                raise PdfStatementError('The PDF %s total does not reconcile with the extracted transaction rows. Check the statement before comparing.' % name)
+            if difference:
+                warnings.append('PDF notice: the printed %s total is ₹%.2f, but the transaction rows sum to ₹%.2f (₹%.2f difference). Running balances reconcile; matching uses the printed transaction amounts.' % (name, printed/100, calculated/100, difference/100))
+    controls['warnings'] = warnings
+    rows = [['Date', 'Remarks', 'Debit', 'Credit', 'Reference', 'PDF page', 'PDF row']]
+    rows.extend([[r['date'], r['remarks'], '%.2f' % (r['debit_paise']/100) if r['debit_paise'] else '',
+                  '%.2f' % (r['credit_paise']/100) if r['credit_paise'] else '', r['reference'], r['page'], r['row']] for r in records])
+    return rows, controls
+
+
+WEB_DATE = re.compile(r'^\d{2}/\d{2}/\d{4}$')
+WEB_TEXT_ROW = re.compile(r'^\s*\d{2}/\d{2}/\d{4}\s+\d{2}/\d{2}/\d{4}(?=\s)')
+WEB_TOTAL = re.compile(r'\bTotal:\s*(' + MONEY + r')\s+(' + MONEY + r')\s*$')
+
+
+def _read_web_statement(data, reader):
+    # Use the visible table cells: this format leaves unused debit/credit cells
+    # blank and can vertically centre the date below the first narration line.
+    import pdfplumber
+    records, totals = [], []
+    total_content, total_text = 0, 0
+    header_seen = False
+    with pdfplumber.open(BytesIO(data), password='') as document:
+        for page_number, page in enumerate(document.pages, 1):
+            contents = reader.pages[page_number-1].get_contents()
+            total_content += len(contents.get_data()) if contents else 0
+            if total_content > MAX_CONTENT_BYTES:
+                raise PdfStatementError('This PDF expands beyond the supported size. Upload a smaller statement.')
+            text = page.extract_text() or ''
+            total_text += len(text)
+            if not text.strip() or total_text > MAX_TEXT_CHARS or len(page.edges) > 20000:
+                raise PdfStatementError('PDF page %s is unreadable or exceeds supported complexity.' % page_number)
+            for line in text.splitlines():
+                match = WEB_TOTAL.search(line)
+                if match:
+                    totals.append((_paise(match[1]), _paise(match[2])))
+            page_records = 0
+            for table in page.extract_tables():
+                for raw in table:
+                    cells = [str(value or '').strip() for value in raw]
+                    headings = [re.sub(r'[^a-z]', '', value.lower()) for value in cells]
+                    if headings == ['date', 'valuedate', 'chq', 'remarks', 'cod', 'debit', 'credit', 'balance']:
+                        header_seen = True
+                        continue
+                    if not cells or not WEB_DATE.fullmatch(cells[0]):
+                        # Invalid/missing dates in an otherwise monetary table must not disappear.
+                        if len(cells) == 8 and cells[4] and any(re.fullmatch(MONEY, value) for value in cells[5:]):
+                            raise PdfStatementError('A transaction on PDF page %s has no readable date.' % page_number)
+                        continue
+                    if not header_seen or len(cells) != 8 or not WEB_DATE.fullmatch(cells[1]):
+                        raise PdfStatementError('Could not read all transaction columns on PDF page %s.' % page_number)
+                    try:
+                        day = datetime.strptime(cells[0], '%d/%m/%Y').date().isoformat()
+                        datetime.strptime(cells[1], '%d/%m/%Y')
+                    except ValueError:
+                        raise PdfStatementError('Invalid date on PDF page %s.' % page_number)
+                    debit_text, credit_text, balance_text = cells[5:]
+                    if any(value and value != '-' and not re.fullmatch(MONEY, value) for value in (debit_text, credit_text)) or not re.fullmatch('-?'+MONEY, balance_text):
+                        raise PdfStatementError('Unclear monetary cells on PDF page %s. No amounts were guessed.' % page_number)
+                    debit, credit = _paise(debit_text or '-'), _paise(credit_text or '-')
+                    if (debit > 0) == (credit > 0) or not cells[3] or not cells[4]:
+                        raise PdfStatementError('Ambiguous transaction on PDF page %s.' % page_number)
+                    remarks = _join_remarks(cells[3].splitlines())
+                    direction = re.search(r'^UPI/[^/]+/(CR|DR)(?:/|$)', remarks, re.I)
+                    if direction and ((direction[1].upper() == 'CR') != (credit > 0)):
+                        raise PdfStatementError('The UPI direction disagrees with the amount columns on PDF page %s.' % page_number)
+                    records.append(dict(date=day, remarks=remarks, reference=cells[2], debit_paise=debit,
+                                        credit_paise=credit, balance_paise=_paise(balance_text),
+                                        page=page_number, row=len(records)+1))
+                    page_records += 1
+                    if len(records) > MAX_TRANSACTIONS:
+                        raise PdfStatementError('PDF exceeds the supported transaction count.')
+            text_rows = sum(bool(WEB_TEXT_ROW.match(line)) for line in text.splitlines())
+            if text_rows != page_records or (not page_records and not any(WEB_TOTAL.search(line) for line in text.splitlines())):
+                raise PdfStatementError('Could not read every transaction table on PDF page %s. Partially scanned or unsupported layouts cannot be compared reliably.' % page_number)
+            page.close()
+    if not records or not header_seen:
+        raise PdfStatementError('Could not find a supported web bank statement table.')
+    return _complete_statement(records, len(reader.pages), totals)
+
+
 def read_pdf_statement(data):
     from pypdf import PdfReader
     try:
         reader = PdfReader(BytesIO(data), strict=False)
-        if reader.is_encrypted:
+        if reader.is_encrypted and not reader.decrypt(''):
             raise PdfStatementError('Password-protected PDFs are not supported. Please use a bank export that opens without a password.')
         pages = len(reader.pages)
         if not pages or pages > MAX_PDF_PAGES:
             raise PdfStatementError('Upload a bank PDF with 1 to 50 pages.')
+        first_text = reader.pages[0].extract_text(extraction_mode='layout') or ''
+        if any(all(label in line for label in ('Value Date', 'Remarks', 'COD', 'Debit', 'Credit', 'Balance')) for line in first_text.splitlines()):
+            return _read_web_statement(data, reader)
         records, block, totals = [], [], []
         total_content, total_text = 0, 0
         found_headers = False
@@ -138,29 +238,7 @@ def read_pdf_statement(data):
             records.append(_read_block(block, len(records)+1))
         if not found_headers or not records:
             raise PdfStatementError('Could not find a supported bank PDF transaction table. Expected Date, Particulars, Reference, Type, Debit, Credit and Balance columns.')
-        balances_verified = _verify_balances(records)
-        credit_total = sum(r['credit_paise'] for r in records)
-        debit_total = sum(r['debit_paise'] for r in records)
-        warnings = []
-        controls = dict(source_format='PDF', pdf_pages=pages, pdf_transactions=len(records),
-                        pdf_rows_credit_total_paise=credit_total, pdf_rows_debit_total_paise=debit_total,
-                        pdf_balances_verified=balances_verified)
-        if len(totals) > 1:
-            raise PdfStatementError('Found multiple summary totals in the PDF. Please upload one complete account statement.')
-        if totals:
-            printed_debit, printed_credit = totals[0]
-            controls.update(pdf_footer_debit_total_paise=printed_debit, pdf_footer_credit_total_paise=printed_credit)
-            for name, calculated, printed in [('credit', credit_total, printed_credit), ('debit', debit_total, printed_debit)]:
-                difference = abs(calculated - printed)
-                if difference > len(records) or (difference and not balances_verified):
-                    raise PdfStatementError('The PDF %s total does not reconcile with the extracted transaction rows. Check the statement before comparing.' % name)
-                if difference:
-                    warnings.append('PDF notice: the printed %s total is ₹%.2f, but the transaction rows sum to ₹%.2f (₹%.2f difference). Running balances reconcile; matching uses the printed transaction amounts.' % (name, printed/100, calculated/100, difference/100))
-        controls['warnings'] = warnings
-        rows = [['Date', 'Remarks', 'Debit', 'Credit', 'Reference', 'PDF page', 'PDF row']]
-        rows.extend([[r['date'], r['remarks'], '%.2f' % (r['debit_paise']/100) if r['debit_paise'] else '',
-                      '%.2f' % (r['credit_paise']/100) if r['credit_paise'] else '', r['reference'], r['page'], r['row']] for r in records])
-        return rows, controls
+        return _complete_statement(records, pages, totals)
     except PdfStatementError:
         raise
     except Exception:
