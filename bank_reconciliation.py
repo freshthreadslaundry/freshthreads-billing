@@ -109,7 +109,7 @@ def worksheet_rows(data, filename):
         except Exception:
             raise StatementError('Could not read this .xls file. Upload an original bank Excel export.')
     if suffix != 'xlsx':
-        raise StatementError('Upload an Excel .xls or .xlsx bank statement.')
+        raise StatementError('Upload a bank PDF, .xls or .xlsx statement.')
     try:
         with ZipFile(BytesIO(data)) as archive:
             if sum(item.file_size for item in archive.infolist()) > 30 * 1024 * 1024 or len(archive.infolist()) > 1000:
@@ -130,13 +130,21 @@ def worksheet_rows(data, filename):
 
 
 def parse_statement(data, filename, start=None, end=None, dates_only=False):
-    rows = worksheet_rows(data, filename)
+    if filename.lower().endswith('.pdf'):
+        from bank_statement_pdf import read_pdf_statement, PdfStatementError
+        try:
+            rows, source_controls = read_pdf_statement(data)
+        except PdfStatementError as exc:
+            raise StatementError(str(exc))
+    else:
+        rows, source_controls = worksheet_rows(data, filename), {'source_format': 'Excel', 'warnings': []}
     aliases = {
         'date': {'date', 'transactiondate', 'txndate', 'postingdate'},
         'remarks': {'remarks', 'narration', 'description', 'particulars', 'transactionremarks'},
         'credit': {'credit', 'creditamount', 'deposit', 'deposits', 'depositamount', 'cramount'},
         'debit': {'debit', 'debitamount', 'withdrawal', 'withdrawals', 'withdrawalamount', 'dramount'},
         'reference': {'reference', 'referenceno', 'referencenumber', 'utr', 'utrnumber', 'transactionid'},
+        'pdf_page': {'pdfpage'}, 'pdf_row': {'pdfrow'},
     }
     header = None
     for index, row in enumerate(rows[:50]):
@@ -152,6 +160,9 @@ def parse_statement(data, filename, start=None, end=None, dates_only=False):
         def value(key):
             i = fields.get(key)
             return row[i] if i is not None and i < len(row) else None
+        source_page = value('pdf_page')
+        source_row = value('pdf_row') or number
+        location = 'PDF page %s, transaction %s' % (source_page, source_row) if source_page else 'Excel row %s' % number
         day = parsed_date(value('date'))
         credit_text = value('credit')
         debit_text = value('debit')
@@ -164,21 +175,22 @@ def parse_statement(data, filename, start=None, end=None, dates_only=False):
             credit = 0 if credit_text in (None, '', '-', '—') else paise(credit_text)
             debit = 0 if debit_text in (None, '', '-', '—') else paise(debit_text)
         except StatementError:
-            raise StatementError('Invalid amount at Excel row %s. Correct the export before comparing.' % number)
+            raise StatementError('Invalid amount at %s. Correct the export before comparing.' % location)
         if credit < 0 or debit < 0 or (credit and debit):
-            raise StatementError('Ambiguous credit/debit amounts at Excel row %s.' % number)
+            raise StatementError('Ambiguous credit/debit amounts at %s.' % location)
         remarks = str(value('remarks') or '').strip()[:2000]
         parts = remarks.split('/')
         upi = len(parts) >= 4 and parts[0].strip().upper() == 'UPI'
         payer = parts[3].strip() if upi else remarks
         reference = str(value('reference') or '').strip()
         if upi:
-            reference = parts[1].strip()
+            reference = re.sub(r'\s+', '', parts[1])
         if reference.endswith('.0') and reference[:-2].isdigit():
             reference = reference[:-2]
         if not credit and not debit:
             continue
-        transactions.append(dict(row=number, date=day.isoformat(), credit_paise=credit, debit_paise=debit,
+        transactions.append(dict(row=source_row, source_page=source_page, source_format=source_controls['source_format'],
+                                 date=day.isoformat(), credit_paise=credit, debit_paise=debit,
                                  remarks=remarks, payer=payer, reference=reference[:200],
                                  key=receipt_key(reference, day.isoformat(), credit, remarks)))
     if invalid:
@@ -213,7 +225,7 @@ def parse_statement(data, filename, start=None, end=None, dates_only=False):
         unique.append(t)
     return unique, dict(start=first.isoformat(), end=last.isoformat(), earliest=earliest, latest=latest,
                         credits=len(unique), total_paise=sum(t['credit_paise'] for t in unique),
-                        excluded_debits=sum(bool(t['debit_paise']) for t in selected), duplicate_rows=duplicate_count)
+                        excluded_debits=sum(bool(t['debit_paise']) for t in selected), duplicate_rows=duplicate_count, **source_controls)
 
 
 def load_bills(conn, pending_only=False):

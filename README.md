@@ -176,7 +176,7 @@ release is intended.
 ## Bank statement matching
 
 Staff can open **Home → Bank Matching** or the link on Reports and upload an
-original `.xls` or `.xlsx` bank export. The first worksheet must contain Date,
+original bank **PDF** (or `.xls` / `.xlsx` export). For Excel, the first worksheet must contain Date,
 Remarks/Narration and Credit/Deposit columns; Debit and Reference/UTR are optional.
 Selecting a file immediately inspects its dates without querying the billing
 records, fills **From/To** with the whole statement's earliest/latest dates, and
@@ -185,6 +185,22 @@ Uploads are limited to 5 MB, 10,000 rows, 100 columns and 500 selected credits;
 date inspection supports a larger credit count so staff can narrow the period.
 Original uploads are processed in memory and are not saved by the application.
 
+Text-based PDFs with the supported bank table layout (Date/Value Date,
+Particulars, Reference, Type, Debit, Credit, Balance) are read with `pypdf`.
+Wrapped narrations, amount cells on continuation lines and transaction blocks
+across page breaks are combined before reading monetary columns. The parser
+checks debit/credit direction, adjacent running balances and any printed totals.
+It rejects unreadable/ambiguous rows instead of guessing. Small footer differences
+consistent with rounding are shown as warnings only when running balances
+reconcile; matching always uses individual printed transaction amounts. PDFs
+are limited to 50 pages and bounded expanded content/text sizes. Scanned,
+partially unreadable, password-protected and unsupported layouts are rejected.
+
+PDF page/transaction provenance is retained in match details and CSV exports.
+UPI references remain unchanged across PDF and Excel imports, so duplicate
+receipt protection also applies when the same UPI payment is reuploaded in a
+different format. No PDFs are saved to the server or sent to an external service.
+
 Only unpaid, non-void bills with a positive pending balance and a bill date no
 later than the receipt date can be suggested. Paid bills are excluded from both
 individual and combined suggestions. Receipts previously applied through this
@@ -192,7 +208,7 @@ feature are excluded, preventing their reassignment to another pending bill.
 Unmatched credits remain visible with no payment/delivery action.
 
 Results use a compact table: bill customer name (with bill numbers), account name
-from Excel, final bill amount, bank paid amount, confidence, Mark Paid, Mark
+from the statement, final bill amount, bank paid amount, confidence, Mark Paid, Mark
 Delivered and View Bill. At mobile widths the first seven columns fit the screen;
 View Bill is reached by horizontal scrolling. Confidence filters are **High
 (>85%)**, **Medium (70–85%, inclusive)** and **Low (<70%)**. Each receipt initially
@@ -229,4 +245,4 @@ Production deployment requires explicit signoff under AGENTS.md/DEPLOYMENT.md.
 For the AWS Nginx proxy, the existing route-specific upload limit script is
 `deployment/bank_matching_upload_limit.py`; both date inspection and comparison
 use the same analysis endpoint. The proxy permits 6 MB of multipart data, while
-the application enforces a 5 MB Excel-file limit.
+the application enforces a 5 MB statement-file limit.

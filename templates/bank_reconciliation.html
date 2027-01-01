@@ -3,17 +3,18 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f8f6ef"><title>Bank matching · FreshThreads</title>
-  <link rel="stylesheet" href="/static/css/bank_reconciliation.css?v=2">
-  <script defer src="/static/bank_reconciliation.js?v=2"></script>
+  <link rel="stylesheet" href="/static/css/bank_reconciliation.css?v=3">
+  <script defer src="/static/bank_reconciliation.js?v=3"></script>
 </head>
 <body><main class="page">
   <header><a href="/" class="brand">✳ FreshThreads</a><a href="/reports">← Reports</a></header>
   <div class="title-row"><h1>Pending payment matching</h1></div>
   <form id="upload-form" class="panel">
-    <label class="file-label">Statement <input id="statement" name="statement" type="file" accept=".xls,.xlsx" required aria-describedby="file-hint"></label>
+    <label class="file-label">Statement <input id="statement" name="statement" type="file" accept=".pdf,application/pdf,.xls,.xlsx" required aria-describedby="file-hint"></label>
     <div class="date-row"><label>From <input id="start" name="start" type="date"></label><label>To <input id="end" name="end" type="date"></label><button type="submit" id="compare">Compare</button></div>
-    <small id="file-hint">Excel .xls / .xlsx · max 5 MB. Dates fill from the whole statement and can be changed.</small>
+    <small id="file-hint">Bank PDF / Excel · max 5 MB. Dates fill from the whole statement and can be changed.</small>
   </form>
+  <p id="statement-warning" class="warning statement-warning" role="status" hidden></p>
   <div id="notice" role="status" aria-live="polite" hidden></div>
   <section id="results" hidden>
     <div class="toolbar"><label>Confidence <select id="filter"><option value="all">All levels</option><option value="high">High (&gt;85%)</option><option value="medium">Medium (70–85%)</option><option value="low">Low (&lt;70%)</option></select></label><label class="search-label">Find <input type="search" id="search" placeholder="Name or bill #"></label><button id="download" type="button" class="secondary" aria-label="Download filtered results CSV">CSV ↓</button></div>
@@ -22,7 +23,7 @@
       <table id="match-table">
         <caption class="sr-only">Pending payment suggestions. Alternative suggestions reuse the same bank payment.</caption>
         <colgroup><col class="name-col"><col class="account-col"><col class="bill-col"><col class="amount-col"><col class="confidence-col"><col class="paid-col"><col class="delivered-col"><col class="view-col"></colgroup>
-        <thead><tr><th scope="col">Name<br><small>from bill</small></th><th scope="col">Account name<br><small>from Excel</small></th><th scope="col">Bill<br>amount ₹</th><th scope="col">Paid<br>amount ₹</th><th scope="col" aria-label="Confidence"><span class="desktop-label">Confidence</span><abbr class="mobile-label" title="Confidence">Conf.</abbr></th><th scope="col">Mark<br>Paid</th><th scope="col">Mark<br>Delivered</th><th scope="col">View<br>Bill</th></tr></thead>
+        <thead><tr><th scope="col">Name<br><small>from bill</small></th><th scope="col">Account name<br><small>from statement</small></th><th scope="col">Bill<br>amount ₹</th><th scope="col">Paid<br>amount ₹</th><th scope="col" aria-label="Confidence"><span class="desktop-label">Confidence</span><abbr class="mobile-label" title="Confidence">Conf.</abbr></th><th scope="col">Mark<br>Paid</th><th scope="col">Mark<br>Delivered</th><th scope="col">View<br>Bill</th></tr></thead>
         <tbody id="payments"></tbody>
       </table>
     </div>

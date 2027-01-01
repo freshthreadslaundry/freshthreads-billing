@@ -21,10 +21,17 @@
     if (!response.ok || !body.success) throw new Error(body.message || 'The request could not be completed.');
     return body;
   }
+  function showWarnings(summary) {
+    const warnings=summary?.warnings||[];
+    $('statement-warning').hidden=!warnings.length;
+    $('statement-warning').textContent=warnings.join('\n');
+  }
+  const sourceLocation=t=>t.source_format==='PDF'?`PDF page ${t.source_page}, transaction ${t.row}`:`Excel row ${t.row}`;
   function invalidate() {
     generation++;
     result=null;
     expanded.clear();
+    showWarnings(null);
     $('results').hidden=true;
   }
   function selectedFile() {
@@ -53,6 +60,7 @@
       if (version!==generation) return;
       $('start').value=body.summary.earliest;
       $('end').value=body.summary.latest;
+      showWarnings(body.summary);
       notice('Statement dates filled. Adjust them if needed, then Compare.');
     } catch(error) {
       if (version===generation) notice(error.message,true);
@@ -104,6 +112,7 @@
   function render() {
     const groups=matchingGroups(), s=result.summary;
     $('results').hidden=false;
+    showWarnings(s);
     $('summary').textContent=`${groups.length} receipts shown · ${s.credits} statement credits (${money(s.total_paise)}) · ${s.matched_receipts} with pending matches${s.excluded_applied?' · '+s.excluded_applied+' previously applied, excluded':''}`;
     $('payments').innerHTML=groups.map(group=>rowHTML(group,group.options[0])+(expanded.has(group.t.key)?group.options.slice(1).map(option=>rowHTML(group,option,true)).join(''):'')).join('') || '<tr><td colspan="8" class="empty">No pending matches or receipts for this filter.</td></tr>';
     syncTableWidth();
@@ -155,7 +164,7 @@
       render(); return;
     }
     if (action==='details') {
-      $('match-details').textContent=`Account name: ${t.payer}\nBank payment: ${money(t.credit_paise)} · ${t.date}\nReference: ${t.reference||'Not supplied'}\nExcel row: ${t.row}\n\n`+(c ? `${c.bills.map(b=>`#${b.id} · ${b.name}\nBill ${money(b.bill_paise)} · pending ${money(b.due_paise)} · ${b.date}`).join('\n\n')}\n\nConfidence: ${c.score}% (${c.confidence_low}–${c.confidence_high}% estimated range)\n${c.reasons.join('\n')}` : 'No supported pending bill match.\nConfidence: 0% (0–10% estimated range).')+(t.payer_group?`\n\n${t.payer_group.count} credits from this account total ${money(t.payer_group.total_paise)} in this period. Allocate each credit separately.`:'')+(t.candidate_count>t.candidates.length?`\n\nShowing the top ${t.candidates.length} of ${t.candidate_count} suggestions.`:'');
+      $('match-details').textContent=`Account name: ${t.payer}\nBank payment: ${money(t.credit_paise)} · ${t.date}\nReference: ${t.reference||'Not supplied'}\n${sourceLocation(t)}\n\n`+(c ? `${c.bills.map(b=>`#${b.id} · ${b.name}\nBill ${money(b.bill_paise)} · pending ${money(b.due_paise)} · ${b.date}`).join('\n\n')}\n\nConfidence: ${c.score}% (${c.confidence_low}–${c.confidence_high}% estimated range)\n${c.reasons.join('\n')}` : 'No supported pending bill match.\nConfidence: 0% (0–10% estimated range).')+(t.payer_group?`\n\n${t.payer_group.count} credits from this account total ${money(t.payer_group.total_paise)} in this period. Allocate each credit separately.`:'')+(t.candidate_count>t.candidates.length?`\n\nShowing the top ${t.candidates.length} of ${t.candidate_count} suggestions.`:'');
       $('details-dialog').showModal(); return;
     }
     if (!c) return;
@@ -195,10 +204,10 @@
 
   $('download').addEventListener('click',()=>{
     if (!result) return;
-    const rows=[['Name (from bill)','Account name (Excel)','Bill amount INR','Paid amount INR','Confidence %','Confidence level','Bill numbers','Pending balance INR','Payment date','Reference','Estimated range %','Evidence']];
+    const rows=[['Name (from bill)','Account name (statement)','Bill amount INR','Paid amount INR','Confidence %','Confidence level','Bill numbers','Pending balance INR','Payment date','Reference','Estimated range %','Evidence','Source','Source page','Source row']];
     matchingGroups().forEach(({t,options})=>(options.length?options:[null]).forEach(option=>{
       const c=option?.c;
-      rows.push([c?[...new Set(c.bills.map(b=>b.name))].join(' + '):'',t.payer,c?(c.bills.reduce((sum,b)=>sum+b.bill_paise,0)/100).toFixed(2):'',(t.credit_paise/100).toFixed(2),c?.score??0,level(c?.score??0),c?c.bills.map(b=>b.id).join(' + '):'',c?(c.target_paise/100).toFixed(2):'',t.date,t.reference,c?`${c.confidence_low}–${c.confidence_high}`:'0–10',c?c.reasons.join('; '):'No supported pending match']);
+      rows.push([c?[...new Set(c.bills.map(b=>b.name))].join(' + '):'',t.payer,c?(c.bills.reduce((sum,b)=>sum+b.bill_paise,0)/100).toFixed(2):'',(t.credit_paise/100).toFixed(2),c?.score??0,level(c?.score??0),c?c.bills.map(b=>b.id).join(' + '):'',c?(c.target_paise/100).toFixed(2):'',t.date,t.reference,c?`${c.confidence_low}–${c.confidence_high}`:'0–10',c?c.reasons.join('; '):'No supported pending match',t.source_format||'Excel',t.source_page||'',t.row]);
     }));
     const cell=value=>{let text=String(value??''); if(/^[\s]*[=+\-@\t\r]/.test(text)) text="'"+text; return '"'+text.replace(/"/g,'""')+'"';};
     const blob=new Blob(['\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
