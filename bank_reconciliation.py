@@ -18,6 +18,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 10000
 MAX_CREDITS = 500
+MATCHING_BILL_CUTOFF = "2026-10-01"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bank_reconciliation_receipts (
  receipt_key TEXT PRIMARY KEY, reference TEXT NOT NULL, payment_date TEXT NOT NULL,
@@ -289,7 +290,7 @@ def confidence_level(score):
 def candidates(transaction, bills):
     amount = transaction['credit_paise']
     recent = (date.fromisoformat(transaction['date']) - timedelta(days=90)).isoformat()
-    eligible = [b for b in bills if b['date'] and b['date'] <= transaction['date']
+    eligible = [b for b in bills if b['date'] and MATCHING_BILL_CUTOFF <= b['date'] <= transaction['date']
                 and b['payment_status'] != 'Paid' and b['due_paise'] > 0]
     strengths = {name: name_strength(transaction['payer'], name) for name in {b['name'] for b in eligible}}
     output = []
@@ -351,7 +352,7 @@ def candidates(transaction, bills):
 def register(app, connection, credit_wallet):
     @app.get('/bank-reconciliation')
     def bank_reconciliation_page():
-        return render_template('bank_reconciliation.html')
+        return render_template('bank_reconciliation.html', matching_bill_cutoff=date.fromisoformat(MATCHING_BILL_CUTOFF).strftime('%d %b %Y'))
 
     @app.post('/api/bank-reconciliation/analyze')
     def bank_reconciliation_analyze():
@@ -423,9 +424,9 @@ def register(app, connection, credit_wallet):
             selected=[]
             for before in expected:
                 b=current.get(before['id'])
-                if not b or snapshot(b)!=before or b['payment_status']=='Paid' or b['due_paise']<=0:
+                if not b or snapshot(b)!=before or b['payment_status']=='Paid' or b['due_paise']<=0 or b['date'] < MATCHING_BILL_CUTOFF:
                     conn.rollback()
-                    return jsonify(success=False,message='A bill changed, was cancelled, or is already paid. Compare again before applying.'),409
+                    return jsonify(success=False,message='A bill changed, was cancelled, is already paid, or falls before the matching cutoff. Compare again before applying.'),409
                 selected.append(b)
             due=sum(b['due_paise'] for b in selected)
             weak=any(name_strength(receipt['payer'],b['name'])<2 for b in selected)

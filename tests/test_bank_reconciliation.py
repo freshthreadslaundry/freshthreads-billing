@@ -223,6 +223,30 @@ class ReconciliationTests(unittest.TestCase):
                 self.assertEqual({b['id'] for b in recon.load_bills(conn)},{pending,paid})
             finally:conn.close()
 
+    def test_matching_includes_october_first_but_excludes_september_30(self):
+        old=self.bill(day='2026-09-30');boundary=self.bill(day='2026-10-01')
+        options=self.analyze([payment(day='02/10/2026')]).json['transactions'][0]['candidates']
+        self.assertEqual([b['id'] for c in options for b in c['bills']],[boundary])
+        self.assertNotIn(old,[b['id'] for c in options for b in c['bills']])
+        self.assertEqual(options[0]['score'],98)
+
+    def test_old_exact_name_and_amount_are_not_suggested(self):
+        self.bill(day='2026-09-30')
+        self.assertEqual(self.analyze().json['transactions'][0]['candidates'],[])
+
+    def test_combined_matching_cannot_include_a_pre_cutoff_bill(self):
+        self.bill(300,day='2026-09-30');self.bill(200,day='2026-10-01')
+        self.assertEqual(self.analyze([payment(day='02/10/2026')]).json['transactions'][0]['candidates'],[])
+
+    def test_previously_issued_old_bill_token_is_rejected_after_cutoff(self):
+        self.bill(day='2026-09-30')
+        with patch.object(recon,'MATCHING_BILL_CUTOFF','1900-01-01'):
+            token=self.candidate()['token']
+        response=self.apply(token)
+        self.assertEqual(response.status_code,409)
+        self.assertIn('cutoff',response.json['message'])
+        self.assertEqual(self.f.sql('SELECT payment_status FROM bill_status')[0][0],'Pending')
+
     def test_confidence_boundaries_and_payload(self):
         for score,expected in [(0,'low'),(69,'low'),(70,'medium'),(85,'medium'),(86,'high'),(98,'high')]:
             self.assertEqual(recon.confidence_level(score),expected)

@@ -207,8 +207,11 @@ UPI references remain unchanged across PDF and Excel imports, so duplicate
 receipt protection also applies when the same UPI payment is reuploaded in a
 different format. No PDFs are saved to the server or sent to an external service.
 
-Only unpaid, non-void bills with a positive pending balance and a bill date no
-later than the receipt date can be suggested. Paid bills are excluded from both
+Only unpaid, non-void bills with a positive pending balance, a bill date on or
+after **1 October 2026**, and no later than the receipt date can be suggested.
+The cutoff applies before individual/combined matching and confidence scoring;
+older bills cannot be paid using a previously issued bank-matching suggestion.
+This does not change historical bills or the separate outstanding report. Paid bills are excluded from both
 individual and combined suggestions. Receipts previously applied through this
 feature are excluded, preventing their reassignment to another pending bill.
 Unmatched credits remain visible with no payment/delivery action.
