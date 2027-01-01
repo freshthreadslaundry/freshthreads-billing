@@ -68,6 +68,7 @@
     .report-tools>.card:nth-child(3) .card-header{background:#ffd9ce!important}
     .report-tools>.card:nth-child(4) .card-header{background:#d4eee7!important}
     .report-tools>.card:nth-child(5) .card-header{background:#dce8ff!important}
+    .report-tools .report-tool-link{text-decoration:none}
     .report-tools .card-header:hover{filter:brightness(.97)}
     .report-tools .card-header:focus-visible{outline:3px solid #7051be;outline-offset:-4px}
     .report-tools .card-header .text-muted{font-size:10px;font-weight:600!important;text-transform:uppercase;letter-spacing:.7px;background:#ffffff75;border-radius:20px;padding:5px 9px;color:#625574!important;flex-shrink:0}
@@ -97,7 +98,6 @@
 <body class="mobile-home-page">
   <div class="container py-4 reports-page">
     <header class="reports-topbar"><div class="reports-brand"><span class="reports-brand-mark" aria-hidden="true">✳</span>FreshThreads <span style="font-weight:400;color:#92879f">/ Reports</span></div><a class="mobile-home-button" href="/">← Home</a></header>
-    <p style="margin-top:18px"><a href="/bank-reconciliation" class="btn btn-outline-secondary">Bank statement matching →</a></p>
     <section class="reports-hero" aria-labelledby="reports-title">
       <div><div class="reports-kicker">Fresh perspective. All in order.</div><h1 id="reports-title">The bigger<br><span>picture.</span></h1><p>From the daily details to the loose ends.<br>Find your report. Make room for a clearer day.</p><div class="report-sticker">✦ A fresh spin on the paperwork.</div></div>
       <svg class="report-art" viewBox="0 0 480 300" role="img" aria-label="Playful illustration of a tidy report folder, receipts and a magnifying glass">
@@ -229,6 +229,12 @@
     </div>
     
 
+    <div class="card mb-3 shadow-sm">
+      <a href="/bank-reconciliation" class="card-header report-tool-link fw-bold d-flex justify-content-between align-items-center">
+        <span>🏦 Bank Statement Matching</span>
+        <span class="text-muted small">Open →</span>
+      </a>
+    </div>
     </section>
     <div class="reports-footer"><strong>✳ Every little detail has its place.</strong><span>Fresh threads. Clear heads.</span></div>
 
